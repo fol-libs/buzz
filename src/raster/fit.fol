@@ -266,3 +266,80 @@ pro[exp] rasterize_mono_fitted(
         used_px = used_px,
     };
 };
+
+typ[exp] ShapedGlyphIn: rec = {
+    face_id: int,
+    glyph_id: int,
+    x_advance_266: int,
+    y_advance_266: int,
+    x_offset_266: int,
+    y_offset_266: int,
+    synthetic_bold: bol,
+    synthetic_italic: bol,
+};
+
+fun[] round_266_fit(v: int): int = {
+    if (v >= 0) { return (v + 32) / 64; };
+    return (v - 32) / 64;
+};
+
+// Composite a sequence of shaped glyphs into a monochrome out_w x out_h buffer.
+pro[exp] rasterize_shaped_mono(
+    sys[mut, bor]: fontdb::FontSystem,
+    cfg[bor]: RasterConfig,
+    glyphs[bor]: vec[ShapedGlyphIn],
+    out_w: int,
+    out_h: int,
+): vec[u8] = {
+    var ng: int = .len(glyphs);
+    if (ng == 0 or out_w < 1 or out_h < 1) { return {}; };
+    var[mut] canvas: vec[u8] = {};
+    var total: int = out_w * out_h;
+    canvas.reserve(total);
+    var[mut] zi: int = 0;
+    while (zi < total) {
+        canvas.push(0);
+        zi = zi + 1;
+    };
+
+    var hflags: int = hint_flags_for(cfg.hint_mode);
+    var load_flags: int = .bit_or(FT_LOAD_RENDER, hflags);
+    var base_y: int = sys.cell.baseline;
+    var[mut] pen_x: int = 0;
+    var[mut] pen_y: int = 0;
+    var[mut] any: bol = false;
+
+    var[mut] i: int = 0;
+    while (i < ng) {
+        var g: ShapedGlyphIn = glyphs[i];
+        if (g.glyph_id != 0 and g.face_id >= 0 and g.face_id < .len(sys.table.metas)) {
+            var is_sc: bol = sys.table.metas[g.face_id].is_scalable;
+            var cal_px: int = sys.table.metas[g.face_id].calib.calibrated_px;
+            var shift_y: int = sys.table.metas[g.face_id].calib.baseline_shift;
+            var[mut] raw: RawGlyphBitmap = { ok = false, w = 0, h = 0, left = 0, top = 0, advance_x = 0, bytes = {} };
+            var fopt: opt[ft::FtFace] = fontdb::take_ft_face([mut, bor]sys.ft_faces, g.face_id);
+            when(fopt) {
+                on(f) {
+                    fontdb::apply_ft_pixel_size([bor]f, cal_px, is_sc);
+                    raw = load_mono_glyph([bor]f, g.glyph_id, load_flags);
+                    fontdb::put_ft_face([mut, bor]sys.ft_faces, g.face_id, [mov]f);
+                }
+                * { }
+            };
+            if (raw.ok and raw.w > 0 and raw.h > 0) {
+                var[mut] pixels: vec[u8] = raw.bytes;
+                if (g.synthetic_bold) { pixels = embolden_mono([bor]pixels, raw.w, raw.h); };
+                if (g.synthetic_italic) { pixels = italic_shear_mono([bor]pixels, raw.w, raw.h); };
+                var dx: int = round_266_fit(pen_x + g.x_offset_266) + raw.left;
+                var dy: int = base_y + shift_y - round_266_fit(pen_y + g.y_offset_266) - raw.top;
+                var _cl: int = blit_mono_into_cell([mut, bor]canvas, out_w, out_h, [bor]pixels, raw.w, raw.h, dx, dy);
+                any = true;
+            };
+        };
+        pen_x = pen_x + g.x_advance_266;
+        pen_y = pen_y + g.y_advance_266;
+        i = i + 1;
+    };
+    if (any) { return canvas; };
+    return {};
+};

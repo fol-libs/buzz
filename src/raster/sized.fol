@@ -183,13 +183,44 @@ pro[] sized_measure_adv(sys[mut, bor]: fontdb::FontSystem, face_id: int, gid: in
     return adv;
 };
 
-// Rasterize a multi-glyph OSC 66 sized text span into an RGBA8 canvas with advance auto-fit.
-pro[exp] rasterize_sized_span_rgba(
+pro[] sized_fill_rect(
+    dst[mut, bor]: vec[u8],
+    bw: int,
+    bh: int,
+    rx: int,
+    ry: int,
+    rw: int,
+    rh: int,
+    r: u8,
+    g: u8,
+    b: u8,
+    a: int,
+): non = {
+    var x0: int = .max(0, rx);
+    var y0: int = .max(0, ry);
+    var x1: int = .min(bw, rx + rw);
+    var y1: int = .min(bh, ry + rh);
+    var[mut] row: int = y0;
+    while (row < y1) {
+        var rbase: int = row * bw * 4;
+        var[mut] col: int = x0;
+        while (col < x1) {
+            sized_blend_rgba(dst, rbase + col * 4, r, g, b, a);
+            col = col + 1;
+        };
+        row = row + 1;
+    };
+    return;
+};
+
+// Rasterize a multi-glyph OSC 66 sized text span into a straight-RGBA8 canvas with optional decorations.
+pro[exp] rasterize_sized_span_rgba_ex(
     sys[mut, bor]: fontdb::FontSystem,
     utf8_text: str,
     style_bits: int,
     sp[bor]: SizedTextSpec,
     fg_rgb: int,
+    flags: int,
     dim_pct: int,
     box_w: int,
     box_h: int,
@@ -252,6 +283,7 @@ pro[exp] rasterize_sized_span_rgba(
     };
 
     var[mut] asc: int = (scaled_px * 8) / 10;
+    var[mut] desc: int = .max(1, (scaled_px * 2) / 10);
     var[mut] line_h: int = scaled_px;
     var reg_id: int = sys.caches.primary_ids[0];
     if (reg_id >= 0 and reg_id < .len(sys.table.metas)) {
@@ -266,6 +298,7 @@ pro[exp] rasterize_sized_span_rgba(
                 var a_px: int = (ft::FtSizeMetrics_ascender([bor]sm) + 32) / 64;
                 var d_px: int = (0 - ft::FtSizeMetrics_descender([bor]sm) + 32) / 64;
                 if (a_px > 0) { asc = a_px; };
+                if (d_px > 0) { desc = d_px; };
                 line_h = .max(scaled_px, asc + .max(0, d_px));
                 fontdb::apply_ft_pixel_size([bor]f, cal_px, is_sc);
                 fontdb::put_ft_face([mut, bor]sys.ft_faces, reg_id, [mov]f);
@@ -334,11 +367,14 @@ pro[exp] rasterize_sized_span_rgba(
                                                 var sp_off: int = (ry * box_sz + rx) * 4;
                                                 var sa: int = .widen(sc_rgba[sp_off + 3]);
                                                 var ea: int = (sa * dp) / 100;
-                                                if (ea > 0) {
-                                                    sized_blend_rgba(
-                                                        [mut, bor]out, (dy * bw + dx) * 4,
-                                                        sc_rgba[sp_off], sc_rgba[sp_off + 1], sc_rgba[sp_off + 2], ea,
-                                                    );
+                                                if (ea > 0 and sa > 0) {
+                                                    var pr: int = .widen(sc_rgba[sp_off]);
+                                                    var pg: int = .widen(sc_rgba[sp_off + 1]);
+                                                    var pb: int = .widen(sc_rgba[sp_off + 2]);
+                                                    var ur: u8 = to_u8(.min(255, (pr * 255 + sa / 2) / sa));
+                                                    var ug: u8 = to_u8(.min(255, (pg * 255 + sa / 2) / sa));
+                                                    var ub: u8 = to_u8(.min(255, (pb * 255 + sa / 2) / sa));
+                                                    sized_blend_rgba([mut, bor]out, (dy * bw + dx) * 4, ur, ug, ub, ea);
                                                 };
                                             };
                                             rx = rx + 1;
@@ -383,5 +419,35 @@ pro[exp] rasterize_sized_span_rgba(
         pen_x = pen_x + advs[i];
         i = i + 1;
     };
+
+    var thick: int = .max(1, s);
+    var da: int = (255 * dp) / 100;
+    if (.bit_and(flags, 8) != 0) {
+        var[mut] ul_off: int = 1;
+        if (desc > thick) { ul_off = thick; };
+        var[mut] uly: int = baseline + ul_off;
+        if (uly + thick > bh) { uly = bh - thick; };
+        sized_fill_rect([mut, bor]out, bw, bh, ox, uly, total_adv, thick, fr, fg, fb, da);
+    };
+    if (.bit_and(flags, 32) != 0) {
+        sized_fill_rect([mut, bor]out, bw, bh, ox, baseline - (asc / 2), total_adv, thick, fr, fg, fb, da);
+    };
+    if (.bit_and(flags, 131072) != 0) {
+        sized_fill_rect([mut, bor]out, bw, bh, ox, .max(0, top_y), total_adv, thick, fr, fg, fb, da);
+    };
     return out;
+};
+
+// Rasterize a multi-glyph OSC 66 sized text span into an RGBA8 canvas with advance auto-fit.
+pro[exp] rasterize_sized_span_rgba(
+    sys[mut, bor]: fontdb::FontSystem,
+    utf8_text: str,
+    style_bits: int,
+    sp[bor]: SizedTextSpec,
+    fg_rgb: int,
+    dim_pct: int,
+    box_w: int,
+    box_h: int,
+): vec[u8] = {
+    return rasterize_sized_span_rgba_ex(sys, utf8_text, style_bits, sp, fg_rgb, 0, dim_pct, box_w, box_h);
 };

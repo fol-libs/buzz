@@ -195,6 +195,65 @@ pro[exp] resolve_glyph(sys[mut, bor]: FontSystem, cp: int, style_bits: int, pref
     return resolve_cp(sys, cp, style_bits, prefer_color, force_mono);
 };
 
+pro[exp] set_style_fonts(sys[mut, bor]: FontSystem, bold: str, italic: str, bold_italic: str): non = {
+    var reg_id: int = sys.caches.primary_ids[0];
+    if (reg_id < 0 or reg_id >= .len(sys.table.metas)) { return; };
+    var base_fam: str = [cln]sys.table.metas[reg_id].family;
+    var specs: vec[str] = { bold, italic, bold_italic };
+    var styles_w: vec[int] = { 700, 400, 700 };
+    var styles_s: vec[int] = { 0, 1, 1 };
+    var[mut] si: int = 0;
+    while (si < 3) {
+        var raw: str = spec::trim([cln]specs[si]);
+        if (.len(raw) == 0 or raw == "auto") {
+            var[mut] sp_var: spec::FontSpec = spec::default_spec([cln]base_fam);
+            sp_var.weight = styles_w[si];
+            sp_var.slant = styles_s[si];
+            var mv: FontMatch = match_font_spec([bor]sys.fc_cfg, [bor]sp_var);
+            if (mv.ok and mv.family == base_fam) {
+                var vid: int = open_face(sys, [bor]mv, true, metrics::CALIB_PRIMARY);
+                if (vid >= 0) { sys.caches.primary_ids[si + 1] = vid; }
+                else { sys.caches.primary_ids[si + 1] = reg_id; };
+            } else {
+                sys.caches.primary_ids[si + 1] = reg_id;
+            };
+        } else {
+            var[mut] sp_custom: spec::FontSpec = spec::parse_font_spec([cln]raw);
+            if (sp_custom.weight == 400 and styles_w[si] == 700) { sp_custom.weight = 700; };
+            if (sp_custom.slant == 0 and styles_s[si] == 1) { sp_custom.slant = 1; };
+            var mc: FontMatch = match_font_spec([bor]sys.fc_cfg, [bor]sp_custom);
+            if (mc.ok) {
+                var cid: int = open_face(sys, [bor]mc, true, metrics::CALIB_PRIMARY);
+                if (cid >= 0) { sys.caches.primary_ids[si + 1] = cid; }
+                else { sys.caches.primary_ids[si + 1] = reg_id; };
+            } else {
+                sys.caches.primary_ids[si + 1] = reg_id;
+            };
+        };
+        si = si + 1;
+    };
+    return;
+};
+
+pro[exp] clear_maps(sys[mut, bor]: FontSystem): non = {
+    sys.sym_map = {};
+    sys.narrow_map = {};
+    sys.caches.missing_cps = {};
+    return;
+};
+
+pro[exp] list_installed_families(): vec[InstalledFont] = {
+    var fc_opt: opt[fc::FcConfig] = fc::FcInitLoadConfigAndFonts();
+    when(fc_opt) {
+        on(cfg) {
+            var out: vec[InstalledFont] = list_installed_fonts([bor]cfg);
+            fc::FcConfigDestroy([bor]cfg);
+            return out;
+        }
+        * { return {}; }
+    };
+};
+
 pro[exp] list_fonts(sys[bor]: FontSystem): vec[InstalledFont] = {
     return list_installed_fonts([bor]sys.fc_cfg);
 };
