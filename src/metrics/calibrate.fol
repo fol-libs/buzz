@@ -66,7 +66,7 @@ fun[exp] calibrate_face(kind: int, cm[bor]: CellMetrics, probe[bor]: FallbackPro
         scale = clamp_flt(cap_ratio, 0.70, 1.15);
         if (probe.rep_advance > 0 and rep_adv_f * scale > cw) {
             var adv_cap: flt = cw / rep_adv_f;
-            if (adv_cap < scale) { scale = clamp_flt(adv_cap, 0.55, 1.15); };
+            if (adv_cap < scale) { scale = clamp_flt(adv_cap, 0.78, 1.15); };
         };
         var scaled_asc: int = round_flt(.int_to_flt(probe.ascender) * scale);
         var raw_shift: int = cm.baseline - scaled_asc;

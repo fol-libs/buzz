@@ -266,6 +266,5 @@ pro[exp] close(sys: FontSystem): non = {
     destroy_ft_faces([mut, bor]s.ft_faces);
     fc::FcConfigDestroy([bor]s.fc_cfg);
     var _d: i32 = ft::FT_Done_FreeType([bor]s.ft_lib);
-    [fin]s;
     return;
 };

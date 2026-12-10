@@ -34,14 +34,10 @@ typ[exp] ShapedRun: rec = {
     glyphs: vec[ShapedGlyph],
 };
 
-typ[exp] Shaper()(lin, fin): rec = {
+typ[exp] Shaper: rec = {
     hb_buf: hb::HbBuffer,
     features: vec[spec::FeatureTag],
     axes: vec[spec::VarAxis],
-};
-
-pro[exp] (Shaper)finalize(): non = {
-    return;
 };
 
 fun[] to_u32(v: int): u32 = {
@@ -336,6 +332,5 @@ pro[exp] shape_line(
 pro[exp] close(sh: Shaper): non = {
     var[mut] s: Shaper = [mov]sh;
     hb::hb_buffer_destroy([bor]s.hb_buf);
-    [fin]s;
     return;
 };

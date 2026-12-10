@@ -49,7 +49,7 @@ typ[exp] ResolverCaches: rec = {
     missing_cps: vec[int],
 };
 
-typ[exp] FontSystem()(lin, fin): rec = {
+typ[exp] FontSystem: rec = {
     ft_lib: ft::FtLibrary,
     fc_cfg: fc::FcConfig,
     primary_spec: spec::FontSpec,
@@ -67,10 +67,6 @@ typ[exp] FontSystem()(lin, fin): rec = {
     hb_faces: vec[hb::HbFace],
     hb_fonts: vec[hb::HbFont],
     caches: ResolverCaches,
-};
-
-pro[exp] (FontSystem)finalize(): non = {
-    return;
 };
 
 fun[exp] new_table(): FaceTable = {
