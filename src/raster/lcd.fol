@@ -1,8 +1,269 @@
-// Opt-in subpixel LCD rasterizer producing 3-channel RGB coverage bitmaps.
+// Subpixel LCD rasterizer with 5-tap FreeType LCD filtering, vector refit, BGR order, and shaped runs.
 
-pro[exp] rasterize_lcd_subpixel(
+typ RawLcdBitmap: rec = {
+    ok: bol,
+    w: int,
+    h: int,
+    left: int,
+    top: int,
+    bytes: vec[u8],
+};
+
+fun[] extract_lcd_rgb(raw[bor]: vec[u8], bw_px: int, bh: int, pitch: int, bgr: bol): vec[u8] = {
+    var[mut] out: vec[u8] = {};
+    if (bw_px <= 0 or bh <= 0) { return out; };
+    out.reserve(bw_px * bh * 3);
+    var[mut] abs_p: int = pitch;
+    if (abs_p < 0) { abs_p = 0 - abs_p; };
+    var raw_len: int = .len(raw);
+    var[mut] y: int = 0;
+    while (y < bh) {
+        var[mut] srow: int = y;
+        if (pitch < 0) { srow = (bh - 1) - y; };
+        var row_off: int = srow * abs_p;
+        var[mut] x: int = 0;
+        while (x < bw_px) {
+            var sidx: int = row_off + x * 3;
+            if (sidx + 2 < raw_len) {
+                var c0: u8 = raw[sidx];
+                var c1: u8 = raw[sidx + 1];
+                var c2: u8 = raw[sidx + 2];
+                if (bgr) {
+                    out.push(c2);
+                    out.push(c1);
+                    out.push(c0);
+                } else {
+                    out.push(c0);
+                    out.push(c1);
+                    out.push(c2);
+                };
+            } else {
+                out.push(0);
+                out.push(0);
+                out.push(0);
+            };
+            x = x + 1;
+        };
+        y = y + 1;
+    };
+    return out;
+};
+
+fun[] downscale_lcd_rgb(src[bor]: vec[u8], sw: int, sh: int, dw: int, dh: int): vec[u8] = {
+    var[mut] out: vec[u8] = {};
+    if (sw <= 0 or sh <= 0 or dw <= 0 or dh <= 0) { return out; };
+    out.reserve(dw * dh * 3);
+    var sx_step: flt = .int_to_flt(sw) / .int_to_flt(dw);
+    var sy_step: flt = .int_to_flt(sh) / .int_to_flt(dh);
+    var[mut] dy: int = 0;
+    while (dy < dh) {
+        var fy0: flt = .int_to_flt(dy) * sy_step;
+        var fy1: flt = .int_to_flt(dy + 1) * sy_step;
+        var iy0: int = .flt_to_int(.flt_floor_f(fy0));
+        var[mut] iy1: int = .flt_to_int(.flt_floor_f(fy1));
+        if (iy1 >= sh) { iy1 = sh - 1; };
+        var[mut] dx: int = 0;
+        while (dx < dw) {
+            var fx0: flt = .int_to_flt(dx) * sx_step;
+            var fx1: flt = .int_to_flt(dx + 1) * sx_step;
+            var ix0: int = .flt_to_int(.flt_floor_f(fx0));
+            var[mut] ix1: int = .flt_to_int(.flt_floor_f(fx1));
+            if (ix1 >= sw) { ix1 = sw - 1; };
+            var[mut] ar: flt = 0.0;
+            var[mut] ag: flt = 0.0;
+            var[mut] ab: flt = 0.0;
+            var[mut] wsum: flt = 0.0;
+            var[mut] sy: int = iy0;
+            while (sy <= iy1) {
+                var py0: flt = .int_to_flt(sy);
+                var py1: flt = py0 + 1.0;
+                var[mut] oy0: flt = fy0;
+                if (py0 > oy0) { oy0 = py0; };
+                var[mut] oy1: flt = fy1;
+                if (py1 < oy1) { oy1 = py1; };
+                var wy: flt = oy1 - oy0;
+                if (wy > 0.0) {
+                    var[mut] sx: int = ix0;
+                    while (sx <= ix1) {
+                        var px0: flt = .int_to_flt(sx);
+                        var px1: flt = px0 + 1.0;
+                        var[mut] ox0: flt = fx0;
+                        if (px0 > ox0) { ox0 = px0; };
+                        var[mut] ox1: flt = fx1;
+                        if (px1 < ox1) { ox1 = px1; };
+                        var wx: flt = ox1 - ox0;
+                        if (wx > 0.0) {
+                            var wt: flt = wx * wy;
+                            var sb: int = (sy * sw + sx) * 3;
+                            var pr: int = .widen(src[sb]);
+                            var pg: int = .widen(src[sb + 1]);
+                            var pb: int = .widen(src[sb + 2]);
+                            ar = ar + .int_to_flt(pr) * wt;
+                            ag = ag + .int_to_flt(pg) * wt;
+                            ab = ab + .int_to_flt(pb) * wt;
+                            wsum = wsum + wt;
+                        };
+                        sx = sx + 1;
+                    };
+                };
+                sy = sy + 1;
+            };
+            if (wsum > 0.0) {
+                out.push(to_u8(.flt_to_int(ar / wsum + 0.5)));
+                out.push(to_u8(.flt_to_int(ag / wsum + 0.5)));
+                out.push(to_u8(.flt_to_int(ab / wsum + 0.5)));
+            } else {
+                out.push(0);
+                out.push(0);
+                out.push(0);
+            };
+            dx = dx + 1;
+        };
+        dy = dy + 1;
+    };
+    return out;
+};
+
+fun[] embolden_lcd_rgb(src[bor]: vec[u8], w: int, h: int): vec[u8] = {
+    var[mut] out: vec[u8] = {};
+    if (w <= 0 or h <= 0) { return out; };
+    out.reserve(w * h * 3);
+    var[mut] y: int = 0;
+    while (y < h) {
+        var row: int = y * w;
+        var[mut] x: int = 0;
+        while (x < w) {
+            var cur: int = (row + x) * 3;
+            var[mut] c: int = 0;
+            while (c < 3) {
+                var cv: int = .widen(src[cur + c]);
+                var[mut] pv: int = 0;
+                if (x > 0) { pv = .widen(src[(row + x - 1) * 3 + c]); };
+                out.push(to_u8(.max(cv, (pv * 3) / 4)));
+                c = c + 1;
+            };
+            x = x + 1;
+        };
+        y = y + 1;
+    };
+    return out;
+};
+
+fun[] italic_shear_lcd_rgb(src[bor]: vec[u8], w: int, h: int): vec[u8] = {
+    var[mut] out: vec[u8] = {};
+    if (w <= 0 or h <= 0) { return out; };
+    out.reserve(w * h * 3);
+    var mid: int = h / 2;
+    var[mut] y: int = 0;
+    while (y < h) {
+        var shift: int = (mid - y) / 5;
+        var row: int = y * w;
+        var[mut] x: int = 0;
+        while (x < w) {
+            var sx: int = x - shift;
+            if (sx >= 0 and sx < w) {
+                var sb: int = (row + sx) * 3;
+                out.push(src[sb]);
+                out.push(src[sb + 1]);
+                out.push(src[sb + 2]);
+            } else {
+                out.push(0);
+                out.push(0);
+                out.push(0);
+            };
+            x = x + 1;
+        };
+        y = y + 1;
+    };
+    return out;
+};
+
+pro[] blit_lcd_into_cell(
+    dst[mut, bor]: vec[u8],
+    cw: int,
+    ch: int,
+    src[bor]: vec[u8],
+    sw: int,
+    sh: int,
+    dst_x: int,
+    dst_y: int,
+): int = {
+    var[mut] clipped: int = 0;
+    var[mut] y: int = 0;
+    while (y < sh) {
+        var ty: int = dst_y + y;
+        var[mut] x: int = 0;
+        while (x < sw) {
+            var tx: int = dst_x + x;
+            var sb: int = (y * sw + x) * 3;
+            var sr: int = .widen(src[sb]);
+            var sg: int = .widen(src[sb + 1]);
+            var sbl: int = .widen(src[sb + 2]);
+            if (tx >= 0 and tx < cw and ty >= 0 and ty < ch) {
+                var db: int = (ty * cw + tx) * 3;
+                var dr: int = .widen(dst[db]);
+                var dg: int = .widen(dst[db + 1]);
+                var dbl: int = .widen(dst[db + 2]);
+                dst[db] = to_u8(.max(dr, sr));
+                dst[db + 1] = to_u8(.max(dg, sg));
+                dst[db + 2] = to_u8(.max(dbl, sbl));
+            } else if (sr > 0 or sg > 0 or sbl > 0) {
+                clipped = clipped + 1;
+            };
+            x = x + 1;
+        };
+        y = y + 1;
+    };
+    return clipped;
+};
+
+pro[] load_lcd_glyph(face[bor]: ft::FtFace, gid: int, load_flags: int, bgr: bol): RawLcdBitmap = {
+    var err: i32 = ft::FT_Load_Glyph(face, to_u32(gid), to_i32(load_flags));
+    var err_i: int = .widen(err);
+    if (err_i != 0) {
+        return { ok = false, w = 0, h = 0, left = 0, top = 0, bytes = {} };
+    };
+    var slot: ft::FtGlyphSlot = ft::FT_Face_glyph(face);
+    var bmp: ft::FtBitmap = ft::FtGlyphSlot_bitmap([bor]slot);
+    var bw_rgb: int = .widen(ft::FtBitmap_width([bor]bmp));
+    var bh: int = .widen(ft::FtBitmap_rows([bor]bmp));
+    var pitch: int = .widen(ft::FtBitmap_pitch([bor]bmp));
+    var pmode: int = .widen(ft::FtBitmap_pixel_mode([bor]bmp));
+    var left: int = .widen(ft::FtGlyphSlot_bitmap_left([bor]slot));
+    var top: int = .widen(ft::FtGlyphSlot_bitmap_top([bor]slot));
+    if (bw_rgb <= 0 or bh <= 0) {
+        return { ok = true, w = 0, h = 0, left = left, top = top, bytes = {} };
+    };
+    var[mut] abs_p: int = pitch;
+    if (abs_p < 0) { abs_p = 0 - abs_p; };
+    var raw: vec[u8] = ft::FtBitmap_buffer([bor]bmp, abs_p * bh);
+    if (pmode == 5) {
+        var bw_px: int = bw_rgb / 3;
+        if (bw_px <= 0) {
+            return { ok = true, w = 0, h = 0, left = left, top = top, bytes = {} };
+        };
+        var rgb: vec[u8] = extract_lcd_rgb([bor]raw, bw_px, bh, pitch, bgr);
+        return { ok = true, w = bw_px, h = bh, left = left, top = top, bytes = rgb };
+    };
+    var gray: vec[u8] = extract_gray_bitmap([bor]raw, bw_rgb, bh, pitch, pmode);
+    var[mut] rgb_g: vec[u8] = {};
+    rgb_g.reserve(bw_rgb * bh * 3);
+    var[mut] gi: int = 0;
+    while (gi < .len(gray)) {
+        var v: u8 = gray[gi];
+        rgb_g.push(v);
+        rgb_g.push(v);
+        rgb_g.push(v);
+        gi = gi + 1;
+    };
+    return { ok = true, w = bw_rgb, h = bh, left = left, top = top, bytes = rgb_g };
+};
+
+pro[exp] rasterize_lcd_subpixel_ex(
     sys[mut, bor]: fontdb::FontSystem,
     req[bor]: RasterRequest,
+    bgr: bol,
+    no_hinting: bol,
 ): RasterResult = {
     var tw: int = .max(1, req.target_w);
     var th: int = .max(1, req.target_h);
@@ -25,40 +286,41 @@ pro[exp] rasterize_lcd_subpixel(
         span_cells = .max(1, req.cell_span),
     };
 
-    var[mut] loaded_ok: bol = false;
-    var[mut] bw_rgb: int = 0;
-    var[mut] bw_px: int = 0;
-    var[mut] bh: int = 0;
-    var[mut] pitch: int = 0;
-    var[mut] left: int = 0;
-    var[mut] top: int = 0;
-    var[mut] adv_x: int = 0;
-    var[mut] raw_buf: vec[u8] = {};
+    var[mut] load_flags: int = .bit_or(FT_LOAD_RENDER, FT_LOAD_TARGET_LCD);
+    if (no_hinting) { load_flags = .bit_or(load_flags, FT_LOAD_NO_HINTING); };
+    if (is_scalable and not is_color) { load_flags = .bit_or(load_flags, FT_LOAD_NO_BITMAP); };
+
+    var[mut] used_refit: bol = false;
+    var[mut] used_px: int = cal_px;
+    var[mut] raw: RawLcdBitmap = { ok = false, w = 0, h = 0, left = 0, top = 0, bytes = {} };
 
     var fopt: opt[ft::FtFace] = fontdb::take_ft_face([mut, bor]sys.ft_faces, req.face_id);
     when(fopt) {
         on(f) {
             fontdb::apply_ft_pixel_size([bor]f, cal_px, is_scalable);
-            var flags: i32 = .narrow(.bit_or(FT_LOAD_RENDER, FT_LOAD_TARGET_LCD)) || 0;
-            var gid_u32: u32 = .narrow(req.glyph_id) || 0;
-            var err: i32 = ft::FT_Load_Glyph([bor]f, gid_u32, flags);
-            var err_i: int = .widen(err);
-            if (err_i == 0) {
-                var slot: ft::FtGlyphSlot = ft::FT_Face_glyph([bor]f);
-                var bmp: ft::FtBitmap = ft::FtGlyphSlot_bitmap([bor]slot);
-                bw_rgb = .widen(ft::FtBitmap_width([bor]bmp));
-                bw_px = bw_rgb / 3;
-                bh = .widen(ft::FtBitmap_rows([bor]bmp));
-                pitch = .widen(ft::FtBitmap_pitch([bor]bmp));
-                left = .widen(ft::FtGlyphSlot_bitmap_left([bor]slot));
-                top = .widen(ft::FtGlyphSlot_bitmap_top([bor]slot));
-                var av: ft::FtVector = ft::FtGlyphSlot_advance([bor]slot);
-                adv_x = (ft::FtVector_x([bor]av) + 32) / 64;
-                if (bw_px > 0 and bh > 0) {
-                    var[mut] abs_p: int = pitch;
-                    if (abs_p < 0) { abs_p = 0 - abs_p; };
-                    raw_buf = ft::FtBitmap_buffer([bor]bmp, abs_p * bh);
-                    loaded_ok = true;
+            raw = load_lcd_glyph([bor]f, req.glyph_id, load_flags, bgr);
+            if (raw.ok and raw.w > 0 and raw.h > 0) {
+                var g0: constraint::GlyphBox = { w = raw.w, h = raw.h, bearing_x = raw.left, bearing_y = raw.top };
+                var p0: constraint::PlacementPlan = constraint::solve_placement([bor]g0, [bor]cbox, [bor]rule);
+                if (p0.needs_scale and is_scalable and p0.scale < 0.995) {
+                    var[mut] fit_px: int = .max(4, .flt_to_int(.int_to_flt(cal_px) * p0.scale));
+                    fontdb::apply_ft_pixel_size([bor]f, fit_px, true);
+                    var r1: RawLcdBitmap = load_lcd_glyph([bor]f, req.glyph_id, load_flags, bgr);
+                    if (r1.ok and r1.w > 0 and r1.h > 0) {
+                        var g1: constraint::GlyphBox = { w = r1.w, h = r1.h, bearing_x = r1.left, bearing_y = r1.top };
+                        var p1: constraint::PlacementPlan = constraint::solve_placement([bor]g1, [bor]cbox, [bor]rule);
+                        if (p1.needs_scale and fit_px > 4) {
+                            fit_px = fit_px - 1;
+                            fontdb::apply_ft_pixel_size([bor]f, fit_px, true);
+                            var r2: RawLcdBitmap = load_lcd_glyph([bor]f, req.glyph_id, load_flags, bgr);
+                            if (r2.ok and r2.w > 0 and r2.h > 0) { raw = r2; } else { raw = r1; };
+                        } else {
+                            raw = r1;
+                        };
+                        used_refit = true;
+                        used_px = fit_px;
+                    };
+                    fontdb::apply_ft_pixel_size([bor]f, cal_px, true);
                 };
             };
             fontdb::put_ft_face([mut, bor]sys.ft_faces, req.face_id, [mov]f);
@@ -75,76 +337,126 @@ pro[exp] rasterize_lcd_subpixel(
         zi = zi + 1;
     };
 
-    if (not loaded_ok or bw_px <= 0 or bh <= 0) {
+    if (not raw.ok or raw.w <= 0 or raw.h <= 0) {
         return {
-            ok = loaded_ok,
+            ok = raw.ok,
             image = { kind = cache::IMG_LCD_RGB, w = tw, h = th, bytes = canvas },
             dst_x = 0,
             dst_y = 0,
             ink_w = 0,
             ink_h = 0,
             clipped_pixels = 0,
-            used_vector_refit = false,
-            used_px = cal_px,
+            used_vector_refit = used_refit,
+            used_px = used_px,
         };
     };
 
-    var gb: constraint::GlyphBox = {
-        w = bw_px,
-        h = bh,
-        bearing_x = left,
-        bearing_y = top,
+    var gfinal: constraint::GlyphBox = { w = raw.w, h = raw.h, bearing_x = raw.left, bearing_y = raw.top };
+    var plan: constraint::PlacementPlan = constraint::solve_placement([bor]gfinal, [bor]cbox, [bor]rule);
+
+    var[mut] src_w: int = raw.w;
+    var[mut] src_h: int = raw.h;
+    var[mut] pixels: vec[u8] = raw.bytes;
+
+    if (plan.target_w < src_w or plan.target_h < src_h) {
+        var dw: int = .max(1, .min(tw, plan.target_w));
+        var dh: int = .max(1, .min(th, plan.target_h));
+        pixels = downscale_lcd_rgb([bor]pixels, src_w, src_h, dw, dh);
+        src_w = dw;
+        src_h = dh;
     };
-    var plan: constraint::PlacementPlan = constraint::solve_placement([bor]gb, [bor]cbox, [bor]rule);
+    if (req.synthetic_bold) { pixels = embolden_lcd_rgb([bor]pixels, src_w, src_h); };
+    if (req.synthetic_italic) { pixels = italic_shear_lcd_rgb([bor]pixels, src_w, src_h); };
+
     var[mut] dx: int = plan.dst_x;
     var[mut] dy: int = plan.dst_y;
     if (dx < 0) { dx = 0; };
     if (dy < 0) { dy = 0; };
-    if (dx + bw_px > tw) { dx = .max(0, tw - bw_px); };
-    if (dy + bh > th) { dy = .max(0, th - bh); };
+    if (dx + src_w > tw) { dx = .max(0, tw - src_w); };
+    if (dy + src_h > th) { dy = .max(0, th - src_h); };
 
-    var[mut] abs_p: int = pitch;
-    if (abs_p < 0) { abs_p = 0 - abs_p; };
-    var raw_len: int = .len(raw_buf);
-    var[mut] clipped: int = 0;
-    var[mut] y: int = 0;
-    while (y < bh) {
-        var ty: int = dy + y;
-        var row_off: int = y * abs_p;
-        var[mut] x: int = 0;
-        while (x < bw_px) {
-            var tx: int = dx + x;
-            var sidx: int = row_off + x * 3;
-            if (sidx + 2 < raw_len) {
-                var r: u8 = raw_buf[sidx];
-                var g: u8 = raw_buf[sidx + 1];
-                var b: u8 = raw_buf[sidx + 2];
-                if (tx >= 0 and tx < tw and ty >= 0 and ty < th) {
-                    var didx: int = (ty * tw + tx) * 3;
-                    canvas[didx] = r;
-                    canvas[didx + 1] = g;
-                    canvas[didx + 2] = b;
-                } else {
-                    var ri: int = .widen(r);
-                    var gi: int = .widen(g);
-                    var bi: int = .widen(b);
-                    if (ri > 0 or gi > 0 or bi > 0) { clipped = clipped + 1; };
-                };
-            };
-            x = x + 1;
-        };
-        y = y + 1;
-    };
-
+    var clipped: int = blit_lcd_into_cell([mut, bor]canvas, tw, th, [bor]pixels, src_w, src_h, dx, dy);
     return {
         ok = true,
         image = { kind = cache::IMG_LCD_RGB, w = tw, h = th, bytes = canvas },
         dst_x = dx,
         dst_y = dy,
-        ink_w = bw_px,
-        ink_h = bh,
+        ink_w = src_w,
+        ink_h = src_h,
         clipped_pixels = clipped,
-        used_vector_refit = false,
-        used_px = cal_px,
+        used_vector_refit = used_refit,
+        used_px = used_px,
     };
+};
+
+pro[exp] rasterize_lcd_subpixel(
+    sys[mut, bor]: fontdb::FontSystem,
+    req[bor]: RasterRequest,
+): RasterResult = {
+    return rasterize_lcd_subpixel_ex(sys, req, false, false);
+};
+
+// Composite a sequence of shaped glyphs into a 3-channel LCD RGB coverage buffer.
+pro[exp] rasterize_shaped_lcd(
+    sys[mut, bor]: fontdb::FontSystem,
+    cfg[bor]: RasterConfig,
+    glyphs[bor]: vec[ShapedGlyphIn],
+    out_w: int,
+    out_h: int,
+): vec[u8] = {
+    var ng: int = .len(glyphs);
+    if (ng == 0 or out_w < 1 or out_h < 1) { return {}; };
+    var[mut] canvas: vec[u8] = {};
+    var total: int = out_w * out_h * 3;
+    canvas.reserve(total);
+    var[mut] zi: int = 0;
+    while (zi < total) {
+        canvas.push(0);
+        zi = zi + 1;
+    };
+
+    var[mut] base_flags: int = .bit_or(FT_LOAD_RENDER, FT_LOAD_TARGET_LCD);
+    if (cfg.hint_mode == HINT_NONE) { base_flags = .bit_or(base_flags, FT_LOAD_NO_HINTING); };
+    var bgr: bol = cfg.lcd_bgr;
+    var base_y: int = sys.cell.baseline;
+    var[mut] pen_x: int = 0;
+    var[mut] pen_y: int = 0;
+    var[mut] any: bol = false;
+
+    var[mut] i: int = 0;
+    while (i < ng) {
+        var g: ShapedGlyphIn = glyphs[i];
+        if (g.glyph_id != 0 and g.face_id >= 0 and g.face_id < .len(sys.table.metas)) {
+            var is_sc: bol = sys.table.metas[g.face_id].is_scalable;
+            var is_col: bol = sys.table.metas[g.face_id].is_color;
+            var cal_px: int = sys.table.metas[g.face_id].calib.calibrated_px;
+            var shift_y: int = sys.table.metas[g.face_id].calib.baseline_shift;
+            var[mut] lf_g: int = base_flags;
+            if (is_sc and not is_col) { lf_g = .bit_or(lf_g, FT_LOAD_NO_BITMAP); };
+            var[mut] raw: RawLcdBitmap = { ok = false, w = 0, h = 0, left = 0, top = 0, bytes = {} };
+            var fopt: opt[ft::FtFace] = fontdb::take_ft_face([mut, bor]sys.ft_faces, g.face_id);
+            when(fopt) {
+                on(f) {
+                    fontdb::apply_ft_pixel_size([bor]f, cal_px, is_sc);
+                    raw = load_lcd_glyph([bor]f, g.glyph_id, lf_g, bgr);
+                    fontdb::put_ft_face([mut, bor]sys.ft_faces, g.face_id, [mov]f);
+                }
+                * { }
+            };
+            if (raw.ok and raw.w > 0 and raw.h > 0) {
+                var[mut] pixels: vec[u8] = raw.bytes;
+                if (g.synthetic_bold) { pixels = embolden_lcd_rgb([bor]pixels, raw.w, raw.h); };
+                if (g.synthetic_italic) { pixels = italic_shear_lcd_rgb([bor]pixels, raw.w, raw.h); };
+                var dx: int = round_266_fit(pen_x + g.x_offset_266) + raw.left;
+                var dy: int = base_y + shift_y - round_266_fit(pen_y + g.y_offset_266) - raw.top;
+                var _cl: int = blit_lcd_into_cell([mut, bor]canvas, out_w, out_h, [bor]pixels, raw.w, raw.h, dx, dy);
+                any = true;
+            };
+        };
+        pen_x = pen_x + g.x_advance_266;
+        pen_y = pen_y + g.y_advance_266;
+        i = i + 1;
+    };
+    if (any) { return canvas; };
+    return {};
 };

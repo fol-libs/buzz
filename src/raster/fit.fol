@@ -1,6 +1,7 @@
 // Native FreeType vector-fit monochrome rasterization with zero-clipping cell placement.
 
 con[exp] FT_LOAD_RENDER: int = 4;
+con[exp] FT_LOAD_NO_BITMAP: int = 8;
 con[exp] FT_LOAD_NO_HINTING: int = 2;
 con[exp] FT_LOAD_TARGET_NORMAL: int = 0;
 con[exp] FT_LOAD_TARGET_LIGHT: int = 65536;
@@ -129,7 +130,10 @@ pro[exp] rasterize_mono_fitted(
         span_cells = .max(1, req.cell_span),
     };
 
-    var load_flags: int = .bit_or(FT_LOAD_RENDER, hint_flags);
+    var[mut] load_flags: int = .bit_or(FT_LOAD_RENDER, hint_flags);
+    if (is_scalable and not is_color) {
+        load_flags = .bit_or(load_flags, FT_LOAD_NO_BITMAP);
+    };
     var[mut] used_refit: bol = false;
     var[mut] used_px: int = cal_px;
     var[mut] raw: RawGlyphBitmap = { ok = false, w = 0, h = 0, left = 0, top = 0, advance_x = 0, bytes = {} };
@@ -314,14 +318,17 @@ pro[exp] rasterize_shaped_mono(
         var g: ShapedGlyphIn = glyphs[i];
         if (g.glyph_id != 0 and g.face_id >= 0 and g.face_id < .len(sys.table.metas)) {
             var is_sc: bol = sys.table.metas[g.face_id].is_scalable;
+            var is_col: bol = sys.table.metas[g.face_id].is_color;
             var cal_px: int = sys.table.metas[g.face_id].calib.calibrated_px;
             var shift_y: int = sys.table.metas[g.face_id].calib.baseline_shift;
+            var[mut] lf_g: int = load_flags;
+            if (is_sc and not is_col) { lf_g = .bit_or(lf_g, FT_LOAD_NO_BITMAP); };
             var[mut] raw: RawGlyphBitmap = { ok = false, w = 0, h = 0, left = 0, top = 0, advance_x = 0, bytes = {} };
             var fopt: opt[ft::FtFace] = fontdb::take_ft_face([mut, bor]sys.ft_faces, g.face_id);
             when(fopt) {
                 on(f) {
                     fontdb::apply_ft_pixel_size([bor]f, cal_px, is_sc);
-                    raw = load_mono_glyph([bor]f, g.glyph_id, load_flags);
+                    raw = load_mono_glyph([bor]f, g.glyph_id, lf_g);
                     fontdb::put_ft_face([mut, bor]sys.ft_faces, g.face_id, [mov]f);
                 }
                 * { }

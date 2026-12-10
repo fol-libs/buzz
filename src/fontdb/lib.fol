@@ -8,8 +8,9 @@ use unicode: loc = {"../unicode"};
 use spec: loc = {"../spec"};
 use metrics: loc = {"../metrics"};
 
-pro[exp] enable_stem_darkening(ft_lib[bor]: ft::FtLibrary): non = {
-    var flag_off: vec[u8] = { 0 };
+pro[exp] set_stem_darkening_lib(ft_lib[bor]: ft::FtLibrary, enabled: bol): non = {
+    var[mut] flag: vec[u8] = { 1 };
+    if (enabled) { flag = { 0 }; };
     var[mut] params: vec[u8] = {};
     var vals: vec[int] = { 500, 350, 1000, 350, 1667, 250, 2333, 0 };
     var[mut] i: int = 0;
@@ -27,10 +28,22 @@ pro[exp] enable_stem_darkening(ft_lib[bor]: ft::FtLibrary): non = {
     i = 0;
     while (i < .len(drivers)) {
         var drv: str = [cln]drivers[i];
-        var _a: i32 = ft::FT_Property_Set(ft_lib, [bor]drv, [bor]prop_no_sd, [bor]flag_off);
-        var _b: i32 = ft::FT_Property_Set(ft_lib, [bor]drv, [bor]prop_params, [bor]params);
+        var _a: i32 = ft::FT_Property_Set(ft_lib, [bor]drv, [bor]prop_no_sd, [bor]flag);
+        if (enabled) {
+            var _b: i32 = ft::FT_Property_Set(ft_lib, [bor]drv, [bor]prop_params, [bor]params);
+        };
         i = i + 1;
     };
+    return;
+};
+
+pro[exp] enable_stem_darkening(ft_lib[bor]: ft::FtLibrary): non = {
+    set_stem_darkening_lib(ft_lib, true);
+    return;
+};
+
+pro[exp] set_stem_darkening(sys[mut, bor]: FontSystem, enabled: bol): non = {
+    set_stem_darkening_lib([bor]sys.ft_lib, enabled);
     return;
 };
 
@@ -39,6 +52,7 @@ pro[exp] init(family_spec: str, pt_size: flt, dpi: flt): FontSystem / str = {
         report "FT_Init_FreeType failed";
     };
     enable_stem_darkening([bor]ft_lib);
+    var _lcd_f: i32 = ft::FT_Library_SetLcdFilter([bor]ft_lib, 1);
 
     var fc_opt: opt[fc::FcConfig] = fc::FcInitLoadConfigAndFonts();
     when(fc_opt) {

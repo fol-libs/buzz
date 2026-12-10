@@ -14,6 +14,7 @@ con[exp] HINT_MONO: int = 3;
 
 typ[exp] RasterConfig: rec = {
     lcd_mode: bol,
+    lcd_bgr: bol,
     hint_mode: int,
     stem_darkening: bol,
 };
@@ -21,6 +22,7 @@ typ[exp] RasterConfig: rec = {
 fun[exp] default_config(): RasterConfig = {
     return {
         lcd_mode = false,
+        lcd_bgr = false,
         hint_mode = HINT_LIGHT,
         stem_darkening = true,
     };
@@ -67,7 +69,7 @@ pro[exp] rasterize_glyph(
     };
 
     if (cfg.lcd_mode) {
-        return rasterize_lcd_subpixel(sys, req);
+        return rasterize_lcd_subpixel_ex(sys, req, cfg.lcd_bgr, cfg.hint_mode == HINT_NONE);
     };
 
     var hflags: int = hint_flags_for(cfg.hint_mode);

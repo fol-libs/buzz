@@ -21,6 +21,7 @@ pro[] build(): non = {
         extra_headers = {
             ft_pkg.header("freetype/ftcolor.h"),
             ft_pkg.header("freetype/ftmodapi.h"),
+            ft_pkg.header("freetype/ftlcdfil.h"),
         },
         provider = ft_pkg.library(),
         provider_kind = "dynamic",
@@ -56,6 +57,7 @@ pro[] build(): non = {
             FT_Render_Glyph = { handle = "FtGlyphSlot", handle_role = "borrows" },
             FT_Get_Postscript_Name = { handle = "FtFace", handle_role = "borrows", string_result = true },
             FT_Property_Set = { handle = "FtLibrary", handle_role = "borrows", string = { "module_name", "property_name" }, bytes = { "value" }, reads = { "value" } },
+            FT_Library_SetLcdFilter = { handle = "FtLibrary", handle_role = "borrows" },
             FT_Palette_Select = { handle = "FtFace", handle_role = "borrows", pass_null = { "apalette" } },
         },
     });
@@ -146,6 +148,7 @@ pro[] build(): non = {
         extra_headers = {
             ft_pkg.header("freetype/ftcolor.h"),
             ft_pkg.header("freetype/ftmodapi.h"),
+            ft_pkg.header("freetype/ftlcdfil.h"),
         },
         provider = ft_pkg.library(),
         provider_kind = "dynamic",
@@ -181,6 +184,7 @@ pro[] build(): non = {
             FT_Render_Glyph = { handle = "FtGlyphSlot", handle_role = "borrows" },
             FT_Get_Postscript_Name = { handle = "FtFace", handle_role = "borrows", string_result = true },
             FT_Property_Set = { handle = "FtLibrary", handle_role = "borrows", string = { "module_name", "property_name" }, bytes = { "value" }, reads = { "value" } },
+            FT_Library_SetLcdFilter = { handle = "FtLibrary", handle_role = "borrows" },
             FT_Palette_Select = { handle = "FtFace", handle_role = "borrows", pass_null = { "apalette" } },
         },
     });
