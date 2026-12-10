@@ -69,7 +69,9 @@ pro[exp] rasterize_glyph(
     };
 
     if (cfg.lcd_mode) {
-        return rasterize_lcd_subpixel_ex(sys, req, cfg.lcd_bgr, cfg.hint_mode == HINT_NONE);
+        var[mut] lcd_hflags: int = hint_flags_for(cfg.hint_mode);
+        if (cfg.hint_mode == HINT_MONO) { lcd_hflags = FT_LOAD_TARGET_NORMAL; };
+        return rasterize_lcd_subpixel_ex(sys, req, cfg.lcd_bgr, lcd_hflags);
     };
 
     var hflags: int = hint_flags_for(cfg.hint_mode);
