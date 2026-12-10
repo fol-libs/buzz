@@ -231,9 +231,9 @@ pro[exp] rasterize_mono_fitted(
     var[mut] src_h: int = raw.h;
     var[mut] pixels: vec[u8] = raw.bytes;
 
-    if (plan.out_w < src_w or plan.out_h < src_h) {
-        var dw: int = .max(1, .min(tw, plan.out_w));
-        var dh: int = .max(1, .min(th, plan.out_h));
+    if (plan.target_w < src_w or plan.target_h < src_h) {
+        var dw: int = .max(1, .min(tw, plan.target_w));
+        var dh: int = .max(1, .min(th, plan.target_h));
         pixels = downscale_mono([bor]pixels, src_w, src_h, dw, dh);
         src_w = dw;
         src_h = dh;

@@ -83,6 +83,14 @@ pro[] pat_get_int(pat[bor]: fc::FcPattern, key: str, fallback: int): int = {
     return res;
 };
 
+pro[] pat_get_bool(pat[bor]: fc::FcPattern, key: str, fallback: bol): bol = {
+    var[mut] fb: i32 = 0;
+    if (fallback) { fb = 1; };
+    var got: i32 = fc::FcPatternGetBool(pat, [bor]key, 0) || fb;
+    var res: int = .widen(got);
+    return res != 0;
+};
+
 pro[] pat_add_str(pat[bor]: fc::FcPattern, key: str, val: str): non = {
     var _r: i32 = fc::FcPatternAddString(pat, [bor]key, [bor]val);
     return;
@@ -113,7 +121,7 @@ pro[] extract_match(pat[bor]: fc::FcPattern): FontMatch = {
     var fc_w: int = pat_get_int(pat, "weight", 80);
     var fc_sl: int = pat_get_int(pat, "slant", 0);
     var spc: int = pat_get_int(pat, "spacing", 0);
-    var color_i: int = pat_get_int(pat, "color", 0);
+    var is_col: bol = pat_get_bool(pat, "color", false);
     var[mut] sl: int = spec::SLANT_NORMAL;
     if (fc_sl >= 110) { sl = spec::SLANT_OBLIQUE; }
     else if (fc_sl >= 50) { sl = spec::SLANT_ITALIC; };
@@ -127,7 +135,7 @@ pro[] extract_match(pat[bor]: fc::FcPattern): FontMatch = {
         weight = fc_to_weight(fc_w),
         slant = sl,
         spacing = spc,
-        is_color = color_i != 0,
+        is_color = is_col,
     };
 };
 
@@ -172,7 +180,7 @@ pro[exp] match_family_exact(cfg[bor]: fc::FcConfig, family: str, weight: int, sl
     return empty_match();
 };
 
-pro[exp] match_for_cp(
+pro[exp] match_for_cp_list(
     cfg[bor]: fc::FcConfig,
     family_hint: str,
     cp: int,
@@ -180,7 +188,9 @@ pro[exp] match_for_cp(
     slant: int,
     prefer_color: bol,
     prefer_mono: bol,
-): FontMatch = {
+): vec[FontMatch] = {
+    var[mut] preferred: vec[FontMatch] = {};
+    var[mut] others: vec[FontMatch] = {};
     var pat_opt: opt[fc::FcPattern] = fc::FcPatternCreate();
     when(pat_opt) {
         on(pat) {
@@ -203,7 +213,6 @@ pro[exp] match_for_cp(
             fc::FcDefaultSubstitute([bor]pat);
             var[mut] res: vec[u32] = { 0 };
             var fs_opt: opt[fc::FcFontSet] = fc::FcFontSort(cfg, [bor]pat, 1, [mut, bor]res);
-            var[mut] best: FontMatch = empty_match();
             when(fs_opt) {
                 on(fs) {
                     var n_i32: i32 = fc::FcFontSet_nfont([bor]fs);
@@ -216,16 +225,12 @@ pro[exp] match_for_cp(
                             on(fp) {
                                 var cand: FontMatch = extract_match([bor]fp);
                                 if (cand.ok) {
-                                    if (not best.ok) {
-                                        best = cand;
-                                    } else if (prefer_color and cand.is_color and not best.is_color) {
-                                        best = cand;
-                                    } else if (prefer_mono and cand.spacing >= FC_SPACING_MONO and best.spacing < FC_SPACING_MONO) {
-                                        best = cand;
+                                    var is_pref: bol = (prefer_color and cand.is_color) or (prefer_mono and cand.spacing >= FC_SPACING_MONO);
+                                    if (is_pref) {
+                                        preferred.push(cand);
+                                    } else {
+                                        others.push(cand);
                                     };
-                                    if (prefer_color and best.is_color) { i = limit; }
-                                    else if (prefer_mono and best.spacing >= FC_SPACING_MONO) { i = limit; }
-                                    else if (not prefer_color and not prefer_mono) { i = limit; };
                                 };
                             }
                             * { }
@@ -237,10 +242,29 @@ pro[exp] match_for_cp(
                 * { }
             };
             fc::FcPatternDestroy([bor]pat);
-            return best;
         }
-        * { return empty_match(); }
+        * { }
     };
+    var[mut] oi: int = 0;
+    while (oi < .len(others)) {
+        preferred.push(others[oi]);
+        oi = oi + 1;
+    };
+    return preferred;
+};
+
+pro[exp] match_for_cp(
+    cfg[bor]: fc::FcConfig,
+    family_hint: str,
+    cp: int,
+    weight: int,
+    slant: int,
+    prefer_color: bol,
+    prefer_mono: bol,
+): FontMatch = {
+    var cands: vec[FontMatch] = match_for_cp_list(cfg, family_hint, cp, weight, slant, prefer_color, prefer_mono);
+    if (.len(cands) > 0) { return cands[0]; };
+    return empty_match();
 };
 
 pro[exp] list_installed_fonts(cfg[bor]: fc::FcConfig): vec[InstalledFont] = {

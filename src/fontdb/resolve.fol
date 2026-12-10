@@ -214,22 +214,27 @@ pro[exp] resolve_cp(
         };
     };
 
-    // Tier 8: General Fontconfig query with real weight/slant matching.
+    // Tier 8: General Fontconfig query with real weight/slant matching and verified FT coverage.
     var want_mono: bol = cat == unicode::CAT_MATH_ARROW or cat == unicode::CAT_GEOMETRIC;
-    var gm: FontMatch = match_for_cp([bor]sys.fc_cfg, "", cp, style_weight(sbits), style_slant(sbits), want_emoji_color, want_mono);
-    if (gm.ok) {
-        var fid: int = open_face(sys, [bor]gm, false, ck);
-        if (fid >= 0) {
-            var gid: int = .widen(face_has_cp([bor]sys.ft_faces, fid, cp));
-            if (gid != 0) {
-                if (sc_idx >= 0 and sc_idx < .len(sys.caches.script_cache) and sys.caches.script_cache[sc_idx] < 0) {
-                    sys.caches.script_cache[sc_idx] = fid;
+    var cands: vec[FontMatch] = match_for_cp_list([bor]sys.fc_cfg, "", cp, style_weight(sbits), style_slant(sbits), want_emoji_color, want_mono);
+    var[mut] ci8: int = 0;
+    while (ci8 < .len(cands)) {
+        var gm: FontMatch = cands[ci8];
+        if (gm.ok) {
+            var fid: int = open_face(sys, [bor]gm, false, ck);
+            if (fid >= 0) {
+                var gid: int = .widen(face_has_cp([mut, bor]sys.ft_faces, fid, cp));
+                if (gid != 0) {
+                    if (sc_idx >= 0 and sc_idx < .len(sys.caches.script_cache) and sys.caches.script_cache[sc_idx] < 0) {
+                        sys.caches.script_cache[sc_idx] = fid;
+                    };
+                    var sb: bol = want_bold and sys.table.metas[fid].weight < 600;
+                    var si: bol = want_italic and not sys.table.metas[fid].italic;
+                    return { found = true, face_id = fid, glyph_id = gid, tier = TIER_FC_GENERAL, synthetic_bold = sb, synthetic_italic = si, is_sprite = false };
                 };
-                var sb: bol = want_bold and sys.table.metas[fid].weight < 600;
-                var si: bol = want_italic and not sys.table.metas[fid].italic;
-                return { found = true, face_id = fid, glyph_id = gid, tier = TIER_FC_GENERAL, synthetic_bold = sb, synthetic_italic = si, is_sprite = false };
             };
         };
+        ci8 = ci8 + 1;
     };
 
     // Fallback check on primary base if emoji tier missed.

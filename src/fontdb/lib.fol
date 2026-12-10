@@ -149,6 +149,25 @@ pro[exp] set_size(sys[mut, bor]: FontSystem, pt_size: flt, dpi: flt): non = {
     return;
 };
 
+pro[exp] set_modify(sys[mut, bor]: FontSystem, mod[bor]: metrics::ModifyFont): non = {
+    sys.modify = {
+        cell_width_px = mod.cell_width_px,
+        cell_width_pct = mod.cell_width_pct,
+        cell_height_px = mod.cell_height_px,
+        cell_height_pct = mod.cell_height_pct,
+        baseline_px = mod.baseline_px,
+        underline_pos_px = mod.underline_pos_px,
+        underline_thickness_px = mod.underline_thickness_px,
+        strikethrough_pos_px = mod.strikethrough_pos_px,
+        strikethrough_thickness_px = mod.strikethrough_thickness_px,
+    };
+    var fm_copy: metrics::FontMetrics = sys.primary_metrics;
+    var mod_copy: metrics::ModifyFont = sys.modify;
+    sys.cell = metrics::compute_cell_metrics([bor]fm_copy, [bor]mod_copy);
+    recalibrate_all(sys);
+    return;
+};
+
 pro[exp] add_symbol_map(sys[mut, bor]: FontSystem, line: str): bol = {
     var parsed: opt[spec::SymbolMapEntry] = spec::parse_symbol_map_line(line);
     when(parsed) {

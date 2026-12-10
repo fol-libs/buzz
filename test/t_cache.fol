@@ -50,5 +50,25 @@ pro[] run_cache(): int = {
     };
     bad = bad + expect_ok("cache", "atlas wrap bumps generation", gc.packer.atlas_gen > gen_before);
 
+    // Bounded entries & bucket compaction across repeated LRU evictions.
+    var[mut] lru: cache::GlyphCache = cache::new_cache(16, 256);
+    var[mut] j: int = 0;
+    while (j < 64) {
+        var kj: cache::GlyphKey = { face_id = 0, glyph_id = 500 + j, style = 0, px_size = 16, width_cells = 1, subpixel_x = 0 };
+        var imj: cache::RasterImage = make_img(cache::IMG_MONO8, 8, 8, 99);
+        var _idx: int = cache::insert([mut, bor]lru, [bor]kj, [bor]imj);
+        j = j + 1;
+    };
+    var[mut] bsum: int = 0;
+    var[mut] bi: int = 0;
+    while (bi < .len(lru.buckets)) {
+        bsum = bsum + .len(lru.buckets[bi]);
+        bi = bi + 1;
+    };
+    bad = bad + expect_ok(
+        "cache", "LRU eviction reuses slots and compacts buckets",
+        lru.live_count == 16 and .len(lru.entries) <= 16 and bsum == 16,
+    );
+
     return bad;
 };

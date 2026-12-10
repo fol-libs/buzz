@@ -13,19 +13,32 @@ fun[exp] cells_from_text(text: str, style_bits: int): vec[GridCellIn] = {
     var[mut] cells: vec[GridCellIn] = {};
     var n: int = .len(cps);
     cells.reserve(n);
+    var[mut] last_base: int = 0 - 1;
+    var[mut] prev_zwj: bol = false;
     var[mut] i: int = 0;
     while (i < n) {
         var cp: int = cps[i];
         var w: int = unicode::char_width(cp);
-        if (w <= 0) {
-            // Combining mark or zero-width joiner; skip standalone cell creation.
+        var is_mod: bol = (cp >= 0x1F3FB and cp <= 0x1F3FF);
+        var attach: bol = (last_base >= 0) and (w <= 0 or prev_zwj or is_mod);
+        if (attach) {
+            cells[last_base].extra_cps.push(cp);
+            if (cp == 0xFE0F and cells[last_base].width == 1) {
+                cells[last_base].width = 2;
+                cells.push({ cp = 0, extra_cps = {}, style_bits = style_bits, width = 0, is_continuation = true });
+            };
+            prev_zwj = cp == 8205;
             i = i + 1;
         } else if (w == 2) {
-            cells.push({ cp = cp, style_bits = style_bits, width = 2, is_continuation = false });
-            cells.push({ cp = 0, style_bits = style_bits, width = 0, is_continuation = true });
+            last_base = .len(cells);
+            cells.push({ cp = cp, extra_cps = {}, style_bits = style_bits, width = 2, is_continuation = false });
+            cells.push({ cp = 0, extra_cps = {}, style_bits = style_bits, width = 0, is_continuation = true });
+            prev_zwj = false;
             i = i + 1;
         } else {
-            cells.push({ cp = cp, style_bits = style_bits, width = 1, is_continuation = false });
+            last_base = .len(cells);
+            cells.push({ cp = cp, extra_cps = {}, style_bits = style_bits, width = 1, is_continuation = false });
+            prev_zwj = false;
             i = i + 1;
         };
     };
@@ -42,5 +55,19 @@ pro[exp] shape_text_row(
     ligatures: bol,
 ): GridRowOut = {
     var cells: vec[GridCellIn] = cells_from_text(text, style_bits);
-    return shape_row(sys, sh, gcache, rcfg, [bor]cells, ligatures);
+    return shape_row_ex(sys, sh, gcache, rcfg, [bor]cells, ligatures, 0 - 1);
+};
+
+pro[exp] shape_text_row_cursor(
+    sys[mut, bor]: fontdb::FontSystem,
+    sh[mut, bor]: shape::Shaper,
+    gcache[mut, bor]: cache::GlyphCache,
+    rcfg[bor]: raster::RasterConfig,
+    text: str,
+    style_bits: int,
+    ligatures: bol,
+    cursor_col: int,
+): GridRowOut = {
+    var cells: vec[GridCellIn] = cells_from_text(text, style_bits);
+    return shape_row_ex(sys, sh, gcache, rcfg, [bor]cells, ligatures, cursor_col);
 };

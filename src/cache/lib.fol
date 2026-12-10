@@ -40,6 +40,7 @@ typ[exp] CachedGlyph: rec = {
 typ[exp] GlyphCache: rec = {
     entries: vec[CachedGlyph],
     buckets: vec[vec[int]],
+    free_slots: vec[int],
     max_entries: int,
     live_count: int,
     clock: int,
@@ -83,6 +84,7 @@ fun[exp] new_cache(max_entries: int, atlas_size: int): GlyphCache = {
     return {
         entries = {},
         buckets = empty_buckets(),
+        free_slots = {},
         max_entries = .max(16, max_entries),
         live_count = 0,
         clock = 0,
@@ -94,9 +96,38 @@ fun[exp] new_cache(max_entries: int, atlas_size: int): GlyphCache = {
 pro[exp] clear(c[mut, bor]: GlyphCache): non = {
     c.entries = {};
     c.buckets = empty_buckets();
+    c.free_slots = {};
     c.live_count = 0;
     c.generation = c.generation + 1;
     reset_all([mut, bor]c.packer);
+    return;
+};
+
+pro[] bucket_remove(c[mut, bor]: GlyphCache, b: int, idx: int): non = {
+    var n: int = .len(c.buckets[b]);
+    var[mut] i: int = 0;
+    while (i < n) {
+        if (c.buckets[b][i] == idx) {
+            var last: int = n - 1;
+            if (i != last) {
+                c.buckets[b][i] = c.buckets[b][last];
+            };
+            var _p: opt[int] = c.buckets[b].pop();
+            return;
+        };
+        i = i + 1;
+    };
+    return;
+};
+
+pro[] retire_entry(c[mut, bor]: GlyphCache, idx: int): non = {
+    if (idx < 0 or idx >= .len(c.entries) or not c.entries[idx].alive) { return; };
+    var b: int = key_hash([bor]c.entries[idx].key);
+    bucket_remove(c, b, idx);
+    c.entries[idx].alive = false;
+    c.entries[idx].bytes = {};
+    c.free_slots.push(idx);
+    c.live_count = c.live_count - 1;
     return;
 };
 
@@ -129,9 +160,7 @@ pro[] evict_oldest(c[mut, bor]: GlyphCache): non = {
         i = i + 1;
     };
     if (oldest_idx >= 0) {
-        c.entries[oldest_idx].alive = false;
-        c.entries[oldest_idx].bytes = {};
-        c.live_count = c.live_count - 1;
+        retire_entry(c, oldest_idx);
     };
     return;
 };
@@ -158,9 +187,7 @@ pro[exp] insert(c[mut, bor]: GlyphCache, k[bor]: GlyphKey, img[bor]: RasterImage
             var[mut] i: int = 0;
             while (i < n) {
                 if (c.entries[i].alive and c.entries[i].kind == ik) {
-                    c.entries[i].alive = false;
-                    c.entries[i].bytes = {};
-                    c.live_count = c.live_count - 1;
+                    retire_entry(c, i);
                 };
                 i = i + 1;
             };
@@ -189,8 +216,17 @@ pro[exp] insert(c[mut, bor]: GlyphCache, k[bor]: GlyphKey, img[bor]: RasterImage
         alive = true,
         bytes = copy_bytes([bor]img.bytes),
     };
-    var idx: int = .len(c.entries);
-    c.entries.push(entry);
+    var[mut] idx: int = .len(c.entries);
+    var free_opt: opt[int] = c.free_slots.pop();
+    when(free_opt) {
+        on(fi) {
+            idx = fi;
+            c.entries[idx] = entry;
+        }
+        * {
+            c.entries.push(entry);
+        }
+    };
     var b: int = key_hash(k);
     c.buckets[b].push(idx);
     c.live_count = c.live_count + 1;

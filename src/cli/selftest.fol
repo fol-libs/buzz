@@ -95,6 +95,33 @@ pro[] test_fallback_and_symbol_map(c[mut, bor]: vec[int]): non = {
     );
     expect_ok(c, rr_sz.ok and rr_sz.image.w == sys.cell.cell_w * 2 and rr_sz.image.h == sys.cell.cell_h * 2, "OSC 66 scale=2 box is 2x cell");
 
+    var span_w: int = sys.cell.cell_w * 2 * 5;
+    var span_h: int = sys.cell.cell_h * 2;
+    var span_rgba: vec[u8] = raster::rasterize_sized_span_rgba(
+        [mut, bor]sys, "Hello", 0, [bor]sz_spec, 0x89b4fa, 100, span_w, span_h,
+    );
+    var[mut] non_zero_alpha: int = 0;
+    var[mut] si: int = 3;
+    while (si < .len(span_rgba)) {
+        if (span_rgba[si] > 0) { non_zero_alpha = non_zero_alpha + 1; };
+        si = si + 4;
+    };
+    expect_ok(c, .len(span_rgba) == span_w * span_h * 4 and non_zero_alpha > 20, "OSC 66 multi-glyph span RGBA renders ink");
+
+    // Verify set_modify updates cell geometry dynamically.
+    var orig_cw: int = sys.cell.cell_w;
+    var orig_ch: int = sys.cell.cell_h;
+    var[mut] mod: metrics::ModifyFont = metrics::default_modify();
+    mod.cell_width_px = 2;
+    mod.cell_height_px = 4;
+    fontdb::set_modify([mut, bor]sys, [bor]mod);
+    expect_ok(c, sys.cell.cell_w == orig_cw + 2 and sys.cell.cell_h == orig_ch + 4, "set_modify adjusts cell width and height");
+
+    // Verify negative-pitch bitmap flip reads bottom-up buffers in correct row order.
+    var neg_raw: vec[u8] = { 10, 20, 30, 40 };
+    var flipped: vec[u8] = raster::extract_gray_bitmap([bor]neg_raw, 2, 2, 0 - 2, 2);
+    expect_ok(c, .len(flipped) == 4 and flipped[0] == 30 and flipped[1] == 40 and flipped[2] == 10 and flipped[3] == 20, "negative-pitch gray bitmap flips vertically");
+
     fontdb::close([mov]sys);
     return;
 };
@@ -174,6 +201,25 @@ pro[] test_grid_fast_path_and_cache(c[mut, bor]: vec[int]): non = {
         "❄ x", 0, true,
     );
     expect_ok(c, .len(row_n.slots) >= 2 and row_n.slots[0].span == 2, "narrow_symbols=2 overflows into trailing blank");
+
+    // Combining marks attach to preceding cell instead of being dropped.
+    var comb_cells: vec[grid::GridCellIn] = grid::cells_from_text("e\u{0301}x", 0);
+    expect_ok(c, .len(comb_cells) == 2 and .len(comb_cells[0].extra_cps) == 1 and comb_cells[0].extra_cps[0] == 769, "cells_from_text preserves combining mark on base cell");
+    var row_comb: grid::GridRowOut = grid::shape_text_row([mut, bor]sys, [mut, bor]sh, [mut, bor]gcache, [bor]rcfg, "e\u{0301}x", 0, true);
+    expect_ok(c, row_comb.hb_calls >= 1 and .len(row_comb.slots) >= 2, "combining cluster shapes through HarfBuzz");
+
+    // Cursor-aware ligature break isolates cursor cell from surrounding ligature run.
+    var row_cur: grid::GridRowOut = grid::shape_text_row_cursor(
+        [mut, bor]sys, [mut, bor]sh, [mut, bor]gcache, [bor]rcfg,
+        "a -> b", 0, true, 2,
+    );
+    var[mut] cur_span_ok: bol = false;
+    var[mut] rci: int = 0;
+    while (rci < .len(row_cur.slots)) {
+        if (row_cur.slots[rci].col == 2 and row_cur.slots[rci].span == 1) { cur_span_ok = true; };
+        rci = rci + 1;
+    };
+    expect_ok(c, cur_span_ok, "cursor_col breaks ligature at cursor cell");
 
     shape::close([mov]sh);
     fontdb::close([mov]sys);

@@ -180,6 +180,15 @@ pro[exp] attach_fc(app: Artifact): non = {
                 status_ok = { 0 },
                 status_error = { 1, 2, 3, 4 },
             },
+            FcPatternGetBool = {
+                handle = "FcPattern",
+                handle_role = "borrows",
+                string = { "object" },
+                out = "b",
+                error = "status",
+                status_ok = { 0 },
+                status_error = { 1, 2, 3, 4 },
+            },
             FcCharSetCreate = {
                 handle = "FcCharSet",
                 handle_role = "produces",

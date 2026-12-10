@@ -141,3 +141,247 @@ pro[exp] rasterize_sized_mono(
         used_px = scaled_px,
     };
 };
+
+pro[] sized_blend_rgba(dst[mut, bor]: vec[u8], off: int, r: u8, g: u8, b: u8, a: int): non = {
+    if (a <= 0 or off + 3 >= .len(dst)) { return; };
+    var cur_a: int = .widen(dst[off + 3]);
+    if (a >= cur_a) {
+        dst[off] = r;
+        dst[off + 1] = g;
+        dst[off + 2] = b;
+        dst[off + 3] = to_u8(a);
+    };
+    return;
+};
+
+pro[] sized_measure_adv(sys[mut, bor]: fontdb::FontSystem, face_id: int, gid: int, scaled_px: int, fallback: int): int = {
+    if (face_id < 0 or face_id >= .len(sys.table.metas)) { return fallback; };
+    var cal_px: int = sys.table.metas[face_id].calib.calibrated_px;
+    var is_sc: bol = sys.table.metas[face_id].is_scalable;
+    var is_col: bol = sys.table.metas[face_id].is_color;
+    var[mut] adv: int = fallback;
+    var fopt: opt[ft::FtFace] = fontdb::take_ft_face([mut, bor]sys.ft_faces, face_id);
+    when(fopt) {
+        on(f) {
+            fontdb::apply_ft_pixel_size([bor]f, scaled_px, is_sc);
+            var[mut] lf: int = FT_LOAD_TARGET_LIGHT;
+            if (is_col) { lf = FT_LOAD_COLOR; };
+            var err: i32 = ft::FT_Load_Glyph([bor]f, to_u32(gid), to_i32(lf));
+            var err_i: int = .widen(err);
+            if (err_i == 0) {
+                var slot: ft::FtGlyphSlot = ft::FT_Face_glyph([bor]f);
+                var gv: ft::FtVector = ft::FtGlyphSlot_advance([bor]slot);
+                var ga: int = (ft::FtVector_x([bor]gv) + 32) / 64;
+                if (ga > 0) { adv = ga; }
+                else if (is_col) { adv = scaled_px; };
+            };
+            fontdb::apply_ft_pixel_size([bor]f, cal_px, is_sc);
+            fontdb::put_ft_face([mut, bor]sys.ft_faces, face_id, [mov]f);
+        }
+        * { }
+    };
+    return adv;
+};
+
+// Rasterize a multi-glyph OSC 66 sized text span into an RGBA8 canvas with advance auto-fit.
+pro[exp] rasterize_sized_span_rgba(
+    sys[mut, bor]: fontdb::FontSystem,
+    utf8_text: str,
+    style_bits: int,
+    sp[bor]: SizedTextSpec,
+    fg_rgb: int,
+    dim_pct: int,
+    box_w: int,
+    box_h: int,
+): vec[u8] = {
+    var bw: int = .min(4096, .max(1, box_w));
+    var bh: int = .min(2048, .max(1, box_h));
+    var cps: vec[int] = unicode::decode_utf8(utf8_text);
+    var ncp: int = .len(cps);
+    if (ncp == 0) { return {}; };
+
+    var s: int = .max(1, .min(7, sp.scale));
+    var num: int = .max(1, sp.frac_num);
+    var den: int = .max(1, sp.frac_den);
+    var[mut] scaled_px: int = .min(512, .max(6, (sys.primary_px * s * num + (den / 2)) / den));
+
+    var[mut] resolved: vec[fontdb::ResolvedGlyph] = {};
+    resolved.reserve(ncp);
+    var[mut] i: int = 0;
+    while (i < ncp) {
+        var cat: int = unicode::classify_category(cps[i]);
+        var res: fontdb::ResolvedGlyph = fontdb::resolve_glyph(sys, cps[i], style_bits, cat == unicode::CAT_EMOJI, false);
+        resolved.push(res);
+        i = i + 1;
+    };
+
+    var[mut] advs: vec[int] = {};
+    var[mut] total_adv: int = 0;
+    var[mut] fit_try: int = 0;
+    while (fit_try < 3) {
+        advs = {};
+        total_adv = 0;
+        var def_adv: int = .max(1, scaled_px / 2);
+        var[mut] mi: int = 0;
+        while (mi < ncp) {
+            var[mut] a: int = def_adv;
+            if (resolved[mi].found and not resolved[mi].is_sprite) {
+                a = sized_measure_adv(sys, resolved[mi].face_id, resolved[mi].glyph_id, scaled_px, def_adv);
+            };
+            advs.push(a);
+            total_adv = total_adv + a;
+            mi = mi + 1;
+        };
+        if (total_adv <= bw or scaled_px <= 6 or fit_try == 2) {
+            fit_try = 3;
+        } else {
+            var[mut] next_px: int = .max(6, (scaled_px * bw) / total_adv);
+            if (next_px >= scaled_px) { next_px = .max(6, scaled_px - 1); };
+            scaled_px = next_px;
+            fit_try = fit_try + 1;
+        };
+    };
+
+    var[mut] out: vec[u8] = {};
+    var total_bytes: int = bw * bh * 4;
+    out.reserve(total_bytes);
+    var[mut] zi: int = 0;
+    while (zi < total_bytes) {
+        out.push(0);
+        zi = zi + 1;
+    };
+
+    var[mut] asc: int = (scaled_px * 8) / 10;
+    var[mut] line_h: int = scaled_px;
+    var reg_id: int = sys.caches.primary_ids[0];
+    if (reg_id >= 0 and reg_id < .len(sys.table.metas)) {
+        var is_sc: bol = sys.table.metas[reg_id].is_scalable;
+        var cal_px: int = sys.table.metas[reg_id].calib.calibrated_px;
+        var fopt: opt[ft::FtFace] = fontdb::take_ft_face([mut, bor]sys.ft_faces, reg_id);
+        when(fopt) {
+            on(f) {
+                fontdb::apply_ft_pixel_size([bor]f, scaled_px, is_sc);
+                var sz: ft::FtSize = ft::FT_Face_size([bor]f);
+                var sm: ft::FtSizeMetrics = ft::FtSize_metrics([bor]sz);
+                var a_px: int = (ft::FtSizeMetrics_ascender([bor]sm) + 32) / 64;
+                var d_px: int = (0 - ft::FtSizeMetrics_descender([bor]sm) + 32) / 64;
+                if (a_px > 0) { asc = a_px; };
+                line_h = .max(scaled_px, asc + .max(0, d_px));
+                fontdb::apply_ft_pixel_size([bor]f, cal_px, is_sc);
+                fontdb::put_ft_face([mut, bor]sys.ft_faces, reg_id, [mov]f);
+            }
+            * { }
+        };
+    };
+
+    var[mut] ox: int = 0;
+    if (sp.halign == HALIGN_CENTER) { ox = (bw - total_adv) / 2; }
+    else if (sp.halign == HALIGN_RIGHT) { ox = bw - total_adv; };
+    if (ox < 0) { ox = 0; };
+    var[mut] top_y: int = 0;
+    if (sp.valign == VALIGN_CENTER) { top_y = (bh - line_h) / 2; }
+    else if (sp.valign == VALIGN_BOTTOM) { top_y = bh - line_h; };
+    var baseline: int = top_y + asc;
+
+    var fr: u8 = to_u8(.bit_and(.ushr(fg_rgb, 16), 255));
+    var fg: u8 = to_u8(.bit_and(.ushr(fg_rgb, 8), 255));
+    var fb: u8 = to_u8(.bit_and(fg_rgb, 255));
+    var dp: int = .min(100, .max(0, dim_pct));
+
+    var[mut] pen_x: int = ox;
+    i = 0;
+    while (i < ncp) {
+        var r: fontdb::ResolvedGlyph = resolved[i];
+        if (cps[i] > 32 and r.found and not r.is_sprite and r.face_id >= 0 and r.face_id < .len(sys.table.metas)) {
+            var fid: int = r.face_id;
+            var cal_px: int = sys.table.metas[fid].calib.calibrated_px;
+            var is_sc: bol = sys.table.metas[fid].is_scalable;
+            var is_col: bol = sys.table.metas[fid].is_color;
+            var fopt: opt[ft::FtFace] = fontdb::take_ft_face([mut, bor]sys.ft_faces, fid);
+            when(fopt) {
+                on(f) {
+                    fontdb::apply_ft_pixel_size([bor]f, scaled_px, is_sc);
+                    var[mut] lf: int = .bit_or(FT_LOAD_RENDER, FT_LOAD_TARGET_LIGHT);
+                    if (is_col) { lf = .bit_or(FT_LOAD_RENDER, FT_LOAD_COLOR); };
+                    var err: i32 = ft::FT_Load_Glyph([bor]f, to_u32(r.glyph_id), to_i32(lf));
+                    var err_i: int = .widen(err);
+                    if (err_i == 0) {
+                        var slot: ft::FtGlyphSlot = ft::FT_Face_glyph([bor]f);
+                        var bmp: ft::FtBitmap = ft::FtGlyphSlot_bitmap([bor]slot);
+                        var gw: int = .widen(ft::FtBitmap_width([bor]bmp));
+                        var gh: int = .widen(ft::FtBitmap_rows([bor]bmp));
+                        var pitch: int = .widen(ft::FtBitmap_pitch([bor]bmp));
+                        var pmode: int = .widen(ft::FtBitmap_pixel_mode([bor]bmp));
+                        var bleft: int = .widen(ft::FtGlyphSlot_bitmap_left([bor]slot));
+                        var btop: int = .widen(ft::FtGlyphSlot_bitmap_top([bor]slot));
+                        if (gw > 0 and gh > 0) {
+                            var[mut] abs_p: int = pitch;
+                            if (abs_p < 0) { abs_p = 0 - abs_p; };
+                            var raw: vec[u8] = ft::FtBitmap_buffer([bor]bmp, abs_p * gh);
+                            if (pmode == FT_PIXEL_MODE_BGRA) {
+                                var rgba: vec[u8] = bgra_to_rgba([bor]raw, gw, gh, pitch);
+                                var box_sz: int = .max(1, .min(bh, scaled_px));
+                                var sc_rgba: vec[u8] = downscale_rgba([bor]rgba, gw, gh, box_sz, box_sz);
+                                var cy0: int = baseline - asc;
+                                var[mut] ry: int = 0;
+                                while (ry < box_sz) {
+                                    var dy: int = cy0 + ry;
+                                    if (dy >= 0 and dy < bh) {
+                                        var[mut] rx: int = 0;
+                                        while (rx < box_sz) {
+                                            var dx: int = pen_x + rx;
+                                            if (dx >= 0 and dx < bw) {
+                                                var sp_off: int = (ry * box_sz + rx) * 4;
+                                                var sa: int = .widen(sc_rgba[sp_off + 3]);
+                                                var ea: int = (sa * dp) / 100;
+                                                if (ea > 0) {
+                                                    sized_blend_rgba(
+                                                        [mut, bor]out, (dy * bw + dx) * 4,
+                                                        sc_rgba[sp_off], sc_rgba[sp_off + 1], sc_rgba[sp_off + 2], ea,
+                                                    );
+                                                };
+                                            };
+                                            rx = rx + 1;
+                                        };
+                                    };
+                                    ry = ry + 1;
+                                };
+                            } else {
+                                var[mut] gray: vec[u8] = extract_gray_bitmap([bor]raw, gw, gh, pitch, pmode);
+                                if (r.synthetic_bold) { gray = embolden_mono([bor]gray, gw, gh); };
+                                if (r.synthetic_italic) { gray = italic_shear_mono([bor]gray, gw, gh); };
+                                var gx0: int = pen_x + bleft;
+                                var gy0: int = baseline - btop;
+                                var[mut] ry: int = 0;
+                                while (ry < gh) {
+                                    var dy: int = gy0 + ry;
+                                    if (dy >= 0 and dy < bh) {
+                                        var[mut] rx: int = 0;
+                                        while (rx < gw) {
+                                            var dx: int = gx0 + rx;
+                                            if (dx >= 0 and dx < bw) {
+                                                var v: int = .widen(gray[ry * gw + rx]);
+                                                var ea: int = (v * dp) / 100;
+                                                if (ea > 0) {
+                                                    sized_blend_rgba([mut, bor]out, (dy * bw + dx) * 4, fr, fg, fb, ea);
+                                                };
+                                            };
+                                            rx = rx + 1;
+                                        };
+                                    };
+                                    ry = ry + 1;
+                                };
+                            };
+                        };
+                    };
+                    fontdb::apply_ft_pixel_size([bor]f, cal_px, is_sc);
+                    fontdb::put_ft_face([mut, bor]sys.ft_faces, fid, [mov]f);
+                }
+                * { }
+            };
+        };
+        pen_x = pen_x + advs[i];
+        i = i + 1;
+    };
+    return out;
+};

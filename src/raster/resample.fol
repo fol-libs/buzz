@@ -19,7 +19,9 @@ fun[exp] extract_gray_bitmap(buf[bor]: vec[u8], w: int, h: int, pitch: int, pixe
 
     var[mut] y: int = 0;
     while (y < h) {
-        var row_off: int = y * abs_pitch;
+        var[mut] srow: int = y;
+        if (pitch < 0) { srow = (h - 1) - y; };
+        var row_off: int = srow * abs_pitch;
         var[mut] x: int = 0;
         while (x < w) {
             var[mut] val: u8 = 0;
@@ -54,7 +56,9 @@ fun[exp] bgra_to_rgba(buf[bor]: vec[u8], w: int, h: int, pitch: int): vec[u8] = 
 
     var[mut] y: int = 0;
     while (y < h) {
-        var row_off: int = y * abs_pitch;
+        var[mut] srow: int = y;
+        if (pitch < 0) { srow = (h - 1) - y; };
+        var row_off: int = srow * abs_pitch;
         var[mut] x: int = 0;
         while (x < w) {
             var idx: int = row_off + x * 4;

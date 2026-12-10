@@ -115,18 +115,6 @@ pro[] plane_try_alloc(p[mut, bor]: AtlasPlane, w: int, h: int): AtlasRect = {
     return { ok = false, x = 0, y = 0, w = w, h = h, evicted = false };
 };
 
-pro[] clone_bytes(src[bor]: vec[u8]): vec[u8] = {
-    var n: int = .len(src);
-    var[mut] out: vec[u8] = {};
-    out.reserve(n);
-    var[mut] i: int = 0;
-    while (i < n) {
-        out.push(src[i]);
-        i = i + 1;
-    };
-    return out;
-};
-
 fun[] copy_bytes(src[bor]: vec[u8]): vec[u8] = {
     var n: int = .len(src);
     var[mut] out: vec[u8] = {};
@@ -180,21 +168,7 @@ pro[exp] pack_image(packer[mut, bor]: AtlasPacker, tex_kind: int, w: int, h: int
 };
 
 pro[exp] drain_uploads(packer[mut, bor]: AtlasPacker): vec[AtlasUploadOp] = {
-    var n: int = .len(packer.upload_ops);
-    var[mut] out: vec[AtlasUploadOp] = {};
-    out.reserve(n);
-    var[mut] i: int = 0;
-    while (i < n) {
-        out.push({
-            tex_kind = packer.upload_ops[i].tex_kind,
-            x = packer.upload_ops[i].x,
-            y = packer.upload_ops[i].y,
-            w = packer.upload_ops[i].w,
-            h = packer.upload_ops[i].h,
-            bytes = copy_bytes([bor]packer.upload_ops[i].bytes),
-        });
-        i = i + 1;
-    };
+    var out: vec[AtlasUploadOp] = packer.upload_ops;
     packer.upload_ops = {};
     return out;
 };
