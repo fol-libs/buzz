@@ -1,0 +1,81 @@
+// Native HarfBuzz-to-layout TextBuffer bridge combining shape and layout::wrap.
+
+pro[exp] layout_text_buffer(
+    sys[mut, bor]: fontdb::FontSystem,
+    sh[mut, bor]: shape::Shaper,
+    buf[bor]: layout::TextBuffer,
+): vec[layout::LayoutLine] = {
+    var n_spans: int = .len(buf.spans);
+    var[mut] all_cps: vec[int] = {};
+    var[mut] all_styles: vec[int] = {};
+    var[mut] all_span_idx: vec[int] = {};
+    var[mut] all_byte_start: vec[int] = {};
+    var[mut] all_byte_end: vec[int] = {};
+    var[mut] byte_off: int = 0;
+
+    var[mut] si: int = 0;
+    while (si < n_spans) {
+        var bytes: vec[u8] = .str_bytes([cln]buf.spans[si].text);
+        var bn: int = .len(bytes);
+        var[mut] sty: int = 0;
+        if (buf.spans[si].attrs.weight >= 600) { sty = .bit_or(sty, 1); };
+        if (buf.spans[si].attrs.italic) { sty = .bit_or(sty, 2); };
+        var[mut] pos: int = 0;
+        while (pos < bn) {
+            var step: unicode::Utf8Step = unicode::decode_utf8_at([bor]bytes, pos);
+            all_cps.push(step.cp);
+            all_styles.push(sty);
+            all_span_idx.push(si);
+            all_byte_start.push(byte_off + pos);
+            all_byte_end.push(byte_off + step.next_pos);
+            pos = step.next_pos;
+        };
+        byte_off = byte_off + bn;
+        si = si + 1;
+    };
+
+    var total: int = .len(all_cps);
+    if (total == 0) {
+        var empty: vec[layout::ShapedInputGlyph] = {};
+        return layout::layout_shaped(buf, [bor]empty);
+    };
+
+    var breaks: vec[int] = unicode::break_opportunities([bor]all_cps);
+    var runs: vec[shape::ShapedRun] = shape::shape_codepoints(sh, sys, [bor]all_cps, [bor]all_styles, false);
+    var[mut] shaped_in: vec[layout::ShapedInputGlyph] = {};
+    var nr: int = .len(runs);
+    var[mut] ri: int = 0;
+    while (ri < nr) {
+        var ng: int = .len(runs[ri].glyphs);
+        var[mut] gi: int = 0;
+        while (gi < ng) {
+            var cl: int = runs[ri].glyphs[gi].cluster;
+            var[mut] bs: int = 0;
+            var[mut] be: int = 0;
+            var[mut] sp_i: int = 0;
+            var[mut] bk: int = unicode::BREAK_PROHIBITED;
+            if (cl >= 0 and cl < total) {
+                bs = all_byte_start[cl];
+                be = all_byte_end[cl];
+                sp_i = all_span_idx[cl];
+                if (cl < .len(breaks)) { bk = breaks[cl]; };
+            };
+            shaped_in.push({
+                glyph_id = runs[ri].glyphs[gi].glyph_id,
+                face_id = runs[ri].glyphs[gi].face_id,
+                cp = runs[ri].glyphs[gi].cp,
+                byte_start = bs,
+                byte_end = be,
+                span_idx = sp_i,
+                x_advance = .int_to_flt(runs[ri].glyphs[gi].x_advance_266) / 64.0,
+                x_offset = .int_to_flt(runs[ri].glyphs[gi].x_offset_266) / 64.0,
+                y_offset = .int_to_flt(runs[ri].glyphs[gi].y_offset_266) / 64.0,
+                break_kind = bk,
+            });
+            gi = gi + 1;
+        };
+        ri = ri + 1;
+    };
+
+    return layout::layout_shaped(buf, [bor]shaped_in);
+};

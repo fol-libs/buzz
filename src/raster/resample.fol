@@ -1,0 +1,343 @@
+// Area-weighted fractional box downscalers, bitmap unpackers, and synthetic bold/italic filters.
+
+fun[] to_u8(v: int): u8 = {
+    var[mut] c: int = v;
+    if (c < 0) { c = 0; };
+    if (c > 255) { c = 255; };
+    var out: u8 = .narrow(c) || 0;
+    return out;
+};
+
+fun[exp] extract_gray_bitmap(buf[bor]: vec[u8], w: int, h: int, pitch: int, pixel_mode: int): vec[u8] = {
+    var[mut] out: vec[u8] = {};
+    if (w <= 0 or h <= 0) { return out; };
+    var total: int = w * h;
+    out.reserve(total);
+    var abs_pitch: int = pitch;
+    if (abs_pitch < 0) { abs_pitch = 0 - abs_pitch; };
+    var buf_len: int = .len(buf);
+
+    var[mut] y: int = 0;
+    while (y < h) {
+        var row_off: int = y * abs_pitch;
+        var[mut] x: int = 0;
+        while (x < w) {
+            var[mut] val: u8 = 0;
+            if (pixel_mode == 1) {
+                var byte_idx: int = row_off + (x / 8);
+                if (byte_idx >= 0 and byte_idx < buf_len) {
+                    var b: int = .widen(buf[byte_idx]);
+                    var mask: int = .ushr(128, .bit_and(x, 7));
+                    if (.bit_and(b, mask) != 0) { val = 255; };
+                };
+            } else {
+                var idx: int = row_off + x;
+                if (idx >= 0 and idx < buf_len) {
+                    val = buf[idx];
+                };
+            };
+            out.push(val);
+            x = x + 1;
+        };
+        y = y + 1;
+    };
+    return out;
+};
+
+fun[exp] bgra_to_rgba(buf[bor]: vec[u8], w: int, h: int, pitch: int): vec[u8] = {
+    var[mut] out: vec[u8] = {};
+    if (w <= 0 or h <= 0) { return out; };
+    out.reserve(w * h * 4);
+    var abs_pitch: int = pitch;
+    if (abs_pitch < 0) { abs_pitch = 0 - abs_pitch; };
+    var buf_len: int = .len(buf);
+
+    var[mut] y: int = 0;
+    while (y < h) {
+        var row_off: int = y * abs_pitch;
+        var[mut] x: int = 0;
+        while (x < w) {
+            var idx: int = row_off + x * 4;
+            if (idx + 3 < buf_len) {
+                var b: u8 = buf[idx];
+                var g: u8 = buf[idx + 1];
+                var r: u8 = buf[idx + 2];
+                var a: u8 = buf[idx + 3];
+                out.push(r);
+                out.push(g);
+                out.push(b);
+                out.push(a);
+            } else {
+                out.push(0);
+                out.push(0);
+                out.push(0);
+                out.push(0);
+            };
+            x = x + 1;
+        };
+        y = y + 1;
+    };
+    return out;
+};
+
+fun[exp] downscale_mono(src[bor]: vec[u8], sw: int, sh: int, dw: int, dh: int): vec[u8] = {
+    var[mut] out: vec[u8] = {};
+    if (sw <= 0 or sh <= 0 or dw <= 0 or dh <= 0) { return out; };
+    out.reserve(dw * dh);
+    var sx_step: flt = .int_to_flt(sw) / .int_to_flt(dw);
+    var sy_step: flt = .int_to_flt(sh) / .int_to_flt(dh);
+
+    var[mut] dy: int = 0;
+    while (dy < dh) {
+        var fy0: flt = .int_to_flt(dy) * sy_step;
+        var fy1: flt = .int_to_flt(dy + 1) * sy_step;
+        var iy0: int = .flt_to_int(.flt_floor_f(fy0));
+        var[mut] iy1: int = .flt_to_int(.flt_floor_f(fy1));
+        if (iy1 >= sh) { iy1 = sh - 1; };
+
+        var[mut] dx: int = 0;
+        while (dx < dw) {
+            var fx0: flt = .int_to_flt(dx) * sx_step;
+            var fx1: flt = .int_to_flt(dx + 1) * sx_step;
+            var ix0: int = .flt_to_int(.flt_floor_f(fx0));
+            var[mut] ix1: int = .flt_to_int(.flt_floor_f(fx1));
+            if (ix1 >= sw) { ix1 = sw - 1; };
+
+            var[mut] acc: flt = 0.0;
+            var[mut] wsum: flt = 0.0;
+            var[mut] sy: int = iy0;
+            while (sy <= iy1) {
+                var py0: flt = .int_to_flt(sy);
+                var py1: flt = py0 + 1.0;
+                var[mut] oy0: flt = fy0;
+                if (py0 > oy0) { oy0 = py0; };
+                var[mut] oy1: flt = fy1;
+                if (py1 < oy1) { oy1 = py1; };
+                var wy: flt = oy1 - oy0;
+                if (wy > 0.0) {
+                    var[mut] sx: int = ix0;
+                    while (sx <= ix1) {
+                        var px0: flt = .int_to_flt(sx);
+                        var px1: flt = px0 + 1.0;
+                        var[mut] ox0: flt = fx0;
+                        if (px0 > ox0) { ox0 = px0; };
+                        var[mut] ox1: flt = fx1;
+                        if (px1 < ox1) { ox1 = px1; };
+                        var wx: flt = ox1 - ox0;
+                        if (wx > 0.0) {
+                            var wt: flt = wx * wy;
+                            var pv: int = .widen(src[sy * sw + sx]);
+                            acc = acc + .int_to_flt(pv) * wt;
+                            wsum = wsum + wt;
+                        };
+                        sx = sx + 1;
+                    };
+                };
+                sy = sy + 1;
+            };
+            var[mut] iv: int = 0;
+            if (wsum > 0.0) { iv = .flt_to_int(acc / wsum + 0.5); };
+            out.push(to_u8(iv));
+            dx = dx + 1;
+        };
+        dy = dy + 1;
+    };
+    return out;
+};
+
+fun[exp] downscale_rgba(src[bor]: vec[u8], sw: int, sh: int, dw: int, dh: int): vec[u8] = {
+    var[mut] out: vec[u8] = {};
+    if (sw <= 0 or sh <= 0 or dw <= 0 or dh <= 0) { return out; };
+    out.reserve(dw * dh * 4);
+    var sx_step: flt = .int_to_flt(sw) / .int_to_flt(dw);
+    var sy_step: flt = .int_to_flt(sh) / .int_to_flt(dh);
+
+    var[mut] dy: int = 0;
+    while (dy < dh) {
+        var fy0: flt = .int_to_flt(dy) * sy_step;
+        var fy1: flt = .int_to_flt(dy + 1) * sy_step;
+        var iy0: int = .flt_to_int(.flt_floor_f(fy0));
+        var[mut] iy1: int = .flt_to_int(.flt_floor_f(fy1));
+        if (iy1 >= sh) { iy1 = sh - 1; };
+
+        var[mut] dx: int = 0;
+        while (dx < dw) {
+            var fx0: flt = .int_to_flt(dx) * sx_step;
+            var fx1: flt = .int_to_flt(dx + 1) * sx_step;
+            var ix0: int = .flt_to_int(.flt_floor_f(fx0));
+            var[mut] ix1: int = .flt_to_int(.flt_floor_f(fx1));
+            if (ix1 >= sw) { ix1 = sw - 1; };
+
+            var[mut] ar: flt = 0.0;
+            var[mut] ag: flt = 0.0;
+            var[mut] ab: flt = 0.0;
+            var[mut] aa: flt = 0.0;
+            var[mut] wsum: flt = 0.0;
+            var[mut] sy: int = iy0;
+            while (sy <= iy1) {
+                var py0: flt = .int_to_flt(sy);
+                var py1: flt = py0 + 1.0;
+                var[mut] oy0: flt = fy0;
+                if (py0 > oy0) { oy0 = py0; };
+                var[mut] oy1: flt = fy1;
+                if (py1 < oy1) { oy1 = py1; };
+                var wy: flt = oy1 - oy0;
+                if (wy > 0.0) {
+                    var[mut] sx: int = ix0;
+                    while (sx <= ix1) {
+                        var px0: flt = .int_to_flt(sx);
+                        var px1: flt = px0 + 1.0;
+                        var[mut] ox0: flt = fx0;
+                        if (px0 > ox0) { ox0 = px0; };
+                        var[mut] ox1: flt = fx1;
+                        if (px1 < ox1) { ox1 = px1; };
+                        var wx: flt = ox1 - ox0;
+                        if (wx > 0.0) {
+                            var wt: flt = wx * wy;
+                            var base: int = (sy * sw + sx) * 4;
+                            var pr: int = .widen(src[base]);
+                            var pg: int = .widen(src[base + 1]);
+                            var pb: int = .widen(src[base + 2]);
+                            var pa: int = .widen(src[base + 3]);
+                            ar = ar + .int_to_flt(pr) * wt;
+                            ag = ag + .int_to_flt(pg) * wt;
+                            ab = ab + .int_to_flt(pb) * wt;
+                            aa = aa + .int_to_flt(pa) * wt;
+                            wsum = wsum + wt;
+                        };
+                        sx = sx + 1;
+                    };
+                };
+                sy = sy + 1;
+            };
+            if (wsum > 0.0) {
+                out.push(to_u8(.flt_to_int(ar / wsum + 0.5)));
+                out.push(to_u8(.flt_to_int(ag / wsum + 0.5)));
+                out.push(to_u8(.flt_to_int(ab / wsum + 0.5)));
+                out.push(to_u8(.flt_to_int(aa / wsum + 0.5)));
+            } else {
+                out.push(0);
+                out.push(0);
+                out.push(0);
+                out.push(0);
+            };
+            dx = dx + 1;
+        };
+        dy = dy + 1;
+    };
+    return out;
+};
+
+fun[exp] embolden_mono(src[bor]: vec[u8], w: int, h: int): vec[u8] = {
+    var[mut] out: vec[u8] = {};
+    if (w <= 0 or h <= 0) { return out; };
+    out.reserve(w * h);
+    var[mut] y: int = 0;
+    while (y < h) {
+        var row: int = y * w;
+        var[mut] x: int = 0;
+        while (x < w) {
+            var cur: int = .widen(src[row + x]);
+            var[mut] prev: int = 0;
+            if (x > 0) { prev = .widen(src[row + x - 1]); };
+            var v: int = .max(cur, (prev * 3) / 4);
+            out.push(to_u8(v));
+            x = x + 1;
+        };
+        y = y + 1;
+    };
+    return out;
+};
+
+fun[exp] italic_shear_mono(src[bor]: vec[u8], w: int, h: int): vec[u8] = {
+    var[mut] out: vec[u8] = {};
+    if (w <= 0 or h <= 0) { return out; };
+    out.reserve(w * h);
+    var mid: int = h / 2;
+    var[mut] y: int = 0;
+    while (y < h) {
+        var shift: int = (mid - y) / 5;
+        var row: int = y * w;
+        var[mut] x: int = 0;
+        while (x < w) {
+            var sx: int = x - shift;
+            if (sx >= 0 and sx < w) {
+                out.push(src[row + sx]);
+            } else {
+                out.push(0);
+            };
+            x = x + 1;
+        };
+        y = y + 1;
+    };
+    return out;
+};
+
+pro[exp] blit_mono_into_cell(
+    dst[mut, bor]: vec[u8],
+    cw: int,
+    ch: int,
+    src[bor]: vec[u8],
+    sw: int,
+    sh: int,
+    dst_x: int,
+    dst_y: int,
+): int = {
+    var[mut] clipped: int = 0;
+    var[mut] y: int = 0;
+    while (y < sh) {
+        var ty: int = dst_y + y;
+        var[mut] x: int = 0;
+        while (x < sw) {
+            var tx: int = dst_x + x;
+            var px: u8 = src[y * sw + x];
+            if (tx >= 0 and tx < cw and ty >= 0 and ty < ch) {
+                var idx: int = ty * cw + tx;
+                var cur: int = .widen(dst[idx]);
+                var add: int = .widen(px);
+                dst[idx] = to_u8(.max(cur, add));
+            } else {
+                var pvi: int = .widen(px);
+                if (pvi > 0) { clipped = clipped + 1; };
+            };
+            x = x + 1;
+        };
+        y = y + 1;
+    };
+    return clipped;
+};
+
+pro[exp] blit_rgba_into_cell(
+    dst[mut, bor]: vec[u8],
+    cw: int,
+    ch: int,
+    src[bor]: vec[u8],
+    sw: int,
+    sh: int,
+    dst_x: int,
+    dst_y: int,
+): int = {
+    var[mut] clipped: int = 0;
+    var[mut] y: int = 0;
+    while (y < sh) {
+        var ty: int = dst_y + y;
+        var[mut] x: int = 0;
+        while (x < sw) {
+            var tx: int = dst_x + x;
+            var sbase: int = (y * sw + x) * 4;
+            var a_i: int = .widen(src[sbase + 3]);
+            if (tx >= 0 and tx < cw and ty >= 0 and ty < ch) {
+                var dbase: int = (ty * cw + tx) * 4;
+                dst[dbase] = src[sbase];
+                dst[dbase + 1] = src[sbase + 1];
+                dst[dbase + 2] = src[sbase + 2];
+                dst[dbase + 3] = src[sbase + 3];
+            } else if (a_i > 0) {
+                clipped = clipped + 1;
+            };
+            x = x + 1;
+        };
+        y = y + 1;
+    };
+    return clipped;
+};

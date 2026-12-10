@@ -1,0 +1,140 @@
+// UAX #24 Unicode script classification and OpenType/ISO-15924 script tags.
+
+con[exp] SCRIPT_COMMON: int = 0;
+con[exp] SCRIPT_LATIN: int = 1;
+con[exp] SCRIPT_GREEK: int = 2;
+con[exp] SCRIPT_CYRILLIC: int = 3;
+con[exp] SCRIPT_ARABIC: int = 4;
+con[exp] SCRIPT_HEBREW: int = 5;
+con[exp] SCRIPT_DEVANAGARI: int = 6;
+con[exp] SCRIPT_THAI: int = 7;
+con[exp] SCRIPT_HAN: int = 8;
+con[exp] SCRIPT_HIRAGANA: int = 9;
+con[exp] SCRIPT_KATAKANA: int = 10;
+con[exp] SCRIPT_HANGUL: int = 11;
+con[exp] SCRIPT_INHERITED: int = 12;
+con[exp] SCRIPT_BENGALI: int = 13;
+con[exp] SCRIPT_TAMIL: int = 14;
+con[exp] SCRIPT_GEORGIAN: int = 15;
+con[exp] SCRIPT_ARMENIAN: int = 16;
+con[exp] SCRIPT_ETHIOPIC: int = 17;
+con[exp] SCRIPT_KHMER: int = 18;
+con[exp] SCRIPT_MYANMAR: int = 19;
+con[exp] SCRIPT_TIBETAN: int = 20;
+con[exp] SCRIPT_COUNT: int = 21;
+
+fun[exp] detect_script(cp: int): int = {
+    if ((cp >= 65 and cp <= 90) or (cp >= 97 and cp <= 122)) { return SCRIPT_LATIN; };
+    if (cp >= 192 and cp <= 687 and cp != 215 and cp != 247) { return SCRIPT_LATIN; };
+    if (cp >= 768 and cp <= 879) { return SCRIPT_INHERITED; };
+    if (cp >= 880 and cp <= 1023) { return SCRIPT_GREEK; };
+    if (cp >= 1024 and cp <= 1327) { return SCRIPT_CYRILLIC; };
+    if (cp >= 1328 and cp <= 1423) { return SCRIPT_ARMENIAN; };
+    if (cp >= 1424 and cp <= 1535) { return SCRIPT_HEBREW; };
+    if (cp >= 1536 and cp <= 1791) { return SCRIPT_ARABIC; };
+    if (cp >= 1872 and cp <= 1919) { return SCRIPT_ARABIC; };
+    if (cp >= 2208 and cp <= 2303) { return SCRIPT_ARABIC; };
+    if (cp >= 2304 and cp <= 2431) { return SCRIPT_DEVANAGARI; };
+    if (cp >= 2432 and cp <= 2559) { return SCRIPT_BENGALI; };
+    if (cp >= 2944 and cp <= 3071) { return SCRIPT_TAMIL; };
+    if (cp >= 3584 and cp <= 3711) { return SCRIPT_THAI; };
+    if (cp >= 3840 and cp <= 4095) { return SCRIPT_TIBETAN; };
+    if (cp >= 4096 and cp <= 4255) { return SCRIPT_MYANMAR; };
+    if (cp >= 4256 and cp <= 4351) { return SCRIPT_GEORGIAN; };
+    if (cp >= 4352 and cp <= 4607) { return SCRIPT_HANGUL; };
+    if (cp >= 4608 and cp <= 5023) { return SCRIPT_ETHIOPIC; };
+    if (cp >= 6016 and cp <= 6143) { return SCRIPT_KHMER; };
+    if (cp >= 6832 and cp <= 6911) { return SCRIPT_INHERITED; };
+    if (cp >= 7424 and cp <= 7615) { return SCRIPT_LATIN; };
+    if (cp >= 7616 and cp <= 7679) { return SCRIPT_INHERITED; };
+    if (cp >= 7680 and cp <= 7935) { return SCRIPT_LATIN; };
+    if (cp >= 7936 and cp <= 8191) { return SCRIPT_GREEK; };
+    if (cp == 8204 or cp == 8205) { return SCRIPT_INHERITED; };
+    if (cp >= 8400 and cp <= 8447) { return SCRIPT_INHERITED; };
+    if (cp >= 11360 and cp <= 11391) { return SCRIPT_LATIN; };
+    if (cp >= 11744 and cp <= 11775) { return SCRIPT_CYRILLIC; };
+    if (cp >= 11904 and cp <= 12255) { return SCRIPT_HAN; };
+    if (cp >= 12352 and cp <= 12447) { return SCRIPT_HIRAGANA; };
+    if (cp >= 12448 and cp <= 12543) { return SCRIPT_KATAKANA; };
+    if (cp >= 12592 and cp <= 12687) { return SCRIPT_HANGUL; };
+    if (cp >= 12784 and cp <= 12799) { return SCRIPT_KATAKANA; };
+    if (cp >= 13312 and cp <= 19903) { return SCRIPT_HAN; };
+    if (cp >= 19968 and cp <= 40959) { return SCRIPT_HAN; };
+    if (cp >= 42560 and cp <= 42655) { return SCRIPT_CYRILLIC; };
+    if (cp >= 42784 and cp <= 43007) { return SCRIPT_LATIN; };
+    if (cp >= 43360 and cp <= 43391) { return SCRIPT_HANGUL; };
+    if (cp >= 44032 and cp <= 55295) { return SCRIPT_HANGUL; };
+    if (cp >= 63744 and cp <= 64255) { return SCRIPT_HAN; };
+    if (cp >= 64256 and cp <= 64262) { return SCRIPT_LATIN; };
+    if (cp >= 64285 and cp <= 64335) { return SCRIPT_HEBREW; };
+    if (cp >= 64336 and cp <= 65023) { return SCRIPT_ARABIC; };
+    if (cp >= 65024 and cp <= 65039) { return SCRIPT_INHERITED; };
+    if (cp >= 65056 and cp <= 65071) { return SCRIPT_INHERITED; };
+    if (cp >= 65136 and cp <= 65279) { return SCRIPT_ARABIC; };
+    if (cp >= 65313 and cp <= 65338) { return SCRIPT_LATIN; };
+    if (cp >= 65345 and cp <= 65370) { return SCRIPT_LATIN; };
+    if (cp >= 65382 and cp <= 65439) { return SCRIPT_KATAKANA; };
+    if (cp >= 131072 and cp <= 262141) { return SCRIPT_HAN; };
+    if (cp >= 917760 and cp <= 917999) { return SCRIPT_INHERITED; };
+    return SCRIPT_COMMON;
+};
+
+fun[exp] is_rtl_script(sc: int): bol = {
+    return sc == SCRIPT_ARABIC or sc == SCRIPT_HEBREW;
+};
+
+fun[exp] is_cjk_script(sc: int): bol = {
+    return sc == SCRIPT_HAN or sc == SCRIPT_HIRAGANA or sc == SCRIPT_KATAKANA or sc == SCRIPT_HANGUL;
+};
+
+fun[exp] script_tag(sc: int): str = {
+    when(sc) {
+        is(SCRIPT_LATIN) { return "Latn"; }
+        is(SCRIPT_GREEK) { return "Grek"; }
+        is(SCRIPT_CYRILLIC) { return "Cyrl"; }
+        is(SCRIPT_ARABIC) { return "Arab"; }
+        is(SCRIPT_HEBREW) { return "Hebr"; }
+        is(SCRIPT_DEVANAGARI) { return "Deva"; }
+        is(SCRIPT_THAI) { return "Thai"; }
+        is(SCRIPT_HAN) { return "Hani"; }
+        is(SCRIPT_HIRAGANA) { return "Hira"; }
+        is(SCRIPT_KATAKANA) { return "Kana"; }
+        is(SCRIPT_HANGUL) { return "Hang"; }
+        is(SCRIPT_INHERITED) { return "Zinh"; }
+        is(SCRIPT_BENGALI) { return "Beng"; }
+        is(SCRIPT_TAMIL) { return "Taml"; }
+        is(SCRIPT_GEORGIAN) { return "Geor"; }
+        is(SCRIPT_ARMENIAN) { return "Armn"; }
+        is(SCRIPT_ETHIOPIC) { return "Ethi"; }
+        is(SCRIPT_KHMER) { return "Khmr"; }
+        is(SCRIPT_MYANMAR) { return "Mymr"; }
+        is(SCRIPT_TIBETAN) { return "Tibt"; }
+        * { return "Zyyy"; }
+    };
+};
+
+fun[exp] script_name(sc: int): str = {
+    when(sc) {
+        is(SCRIPT_LATIN) { return "Latin"; }
+        is(SCRIPT_GREEK) { return "Greek"; }
+        is(SCRIPT_CYRILLIC) { return "Cyrillic"; }
+        is(SCRIPT_ARABIC) { return "Arabic"; }
+        is(SCRIPT_HEBREW) { return "Hebrew"; }
+        is(SCRIPT_DEVANAGARI) { return "Devanagari"; }
+        is(SCRIPT_THAI) { return "Thai"; }
+        is(SCRIPT_HAN) { return "Han"; }
+        is(SCRIPT_HIRAGANA) { return "Hiragana"; }
+        is(SCRIPT_KATAKANA) { return "Katakana"; }
+        is(SCRIPT_HANGUL) { return "Hangul"; }
+        is(SCRIPT_INHERITED) { return "Inherited"; }
+        is(SCRIPT_BENGALI) { return "Bengali"; }
+        is(SCRIPT_TAMIL) { return "Tamil"; }
+        is(SCRIPT_GEORGIAN) { return "Georgian"; }
+        is(SCRIPT_ARMENIAN) { return "Armenian"; }
+        is(SCRIPT_ETHIOPIC) { return "Ethiopic"; }
+        is(SCRIPT_KHMER) { return "Khmer"; }
+        is(SCRIPT_MYANMAR) { return "Myanmar"; }
+        is(SCRIPT_TIBETAN) { return "Tibetan"; }
+        * { return "Common"; }
+    };
+};

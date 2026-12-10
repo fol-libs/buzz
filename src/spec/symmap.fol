@@ -1,0 +1,186 @@
+// symbol_map and narrow_symbols range parsers and lookup tables.
+
+typ[exp] CodepointRange: rec = {
+    start: int,
+    end_in: int,
+};
+
+typ[exp] SymbolMapEntry: rec = {
+    ranges: vec[CodepointRange],
+    family: str,
+};
+
+typ[exp] NarrowSymbolEntry: rec = {
+    ranges: vec[CodepointRange],
+    cells: int,
+};
+
+fun[] hex_val(b: int): int = {
+    if (b >= 48 and b <= 57) { return b - 48; };
+    if (b >= 65 and b <= 70) { return b - 55; };
+    if (b >= 97 and b <= 102) { return b - 87; };
+    return 0 - 1;
+};
+
+fun[exp] parse_hex_cp(raw: str): opt[int] = {
+    var t: str = trim(raw);
+    var n: int = .len(t);
+    if (n == 0) { return nil; };
+    var[mut] i: int = 0;
+    if (n >= 2) {
+        var b0: int = std::strn::byte_at(t, 0);
+        var b1: int = std::strn::byte_at(t, 1);
+        if ((b0 == 85 or b0 == 117) and b1 == 43) { i = 2; };
+        if (b0 == 48 and (b1 == 120 or b1 == 88)) { i = 2; };
+    };
+    if (i >= n) { return nil; };
+    var[mut] acc: int = 0;
+    while (i < n) {
+        var d: int = hex_val(std::strn::byte_at(t, i));
+        if (d < 0) { return nil; };
+        acc = .shl(acc, 4) + d;
+        if (acc > 1114111) { return nil; };
+        i = i + 1;
+    };
+    return acc;
+};
+
+fun[exp] parse_range(raw: str): opt[CodepointRange] = {
+    var t: str = trim(raw);
+    var n: int = .len(t);
+    if (n == 0) { return nil; };
+    var[mut] dash: int = 0 - 1;
+    var[mut] i: int = 0;
+    while (i < n) {
+        if (std::strn::byte_at(t, i) == 45) { dash = i; break; };
+        i = i + 1;
+    };
+    if (dash < 0) {
+        var single: opt[int] = parse_hex_cp(t);
+        when(single) {
+            on(v) {
+                var r: CodepointRange = { start = v, end_in = v };
+                return r;
+            }
+            * { return nil; }
+        };
+    };
+    var lo_opt: opt[int] = parse_hex_cp(std::strn::sub(t, 0, dash));
+    var hi_opt: opt[int] = parse_hex_cp(std::strn::sub(t, dash + 1, n - dash - 1));
+    when(lo_opt) {
+        on(lo) {
+            when(hi_opt) {
+                on(hi) {
+                    if (hi < lo) { return nil; };
+                    var r: CodepointRange = { start = lo, end_in = hi };
+                    return r;
+                }
+                * { return nil; }
+            };
+        }
+        * { return nil; }
+    };
+};
+
+fun[exp] parse_ranges(spec: str): vec[CodepointRange] = {
+    var[mut] out: vec[CodepointRange] = {};
+    var n: int = .len(spec);
+    var[mut] i: int = 0;
+    while (i < n) {
+        var start: int = i;
+        while (i < n and std::strn::byte_at(spec, i) != 44) {
+            i = i + 1;
+        };
+        var piece: str = std::strn::sub(spec, start, i - start);
+        var parsed: opt[CodepointRange] = parse_range(piece);
+        when(parsed) {
+            on(r) { out.push(r); }
+            * { }
+        };
+        if (i < n) { i = i + 1; };
+    };
+    return out;
+};
+
+fun[] split_lhs_rhs(line: str): vec[str] = {
+    var t: str = trim(line);
+    var n: int = .len(t);
+    var[mut] i: int = 0;
+    var[mut] eq_pos: int = 0 - 1;
+    while (i < n) {
+        if (std::strn::byte_at(t, i) == 61) { eq_pos = i; break; };
+        i = i + 1;
+    };
+    if (eq_pos > 0) {
+        var lhs: str = trim(std::strn::sub(t, 0, eq_pos));
+        var rhs: str = trim(std::strn::sub(t, eq_pos + 1, n - eq_pos - 1));
+        return { lhs, rhs };
+    };
+    i = 0;
+    while (i < n and std::strn::byte_at(t, i) != 32 and std::strn::byte_at(t, i) != 9) {
+        i = i + 1;
+    };
+    if (i >= n) { return {}; };
+    var lhs: str = trim(std::strn::sub(t, 0, i));
+    var rhs: str = trim(std::strn::sub(t, i + 1, n - i - 1));
+    return { lhs, rhs };
+};
+
+fun[exp] parse_symbol_map_line(line: str): opt[SymbolMapEntry] = {
+    var parts: vec[str] = split_lhs_rhs(line);
+    if (.len(parts) != 2) { return nil; };
+    var ranges: vec[CodepointRange] = parse_ranges([cln]parts[0]);
+    if (.len(ranges) == 0 or .len(parts[1]) == 0) { return nil; };
+    var entry: SymbolMapEntry = { ranges = ranges, family = [cln]parts[1] };
+    return entry;
+};
+
+fun[exp] parse_narrow_symbol_line(line: str): opt[NarrowSymbolEntry] = {
+    var parts: vec[str] = split_lhs_rhs(line);
+    if (.len(parts) != 2) { return nil; };
+    var ranges: vec[CodepointRange] = parse_ranges([cln]parts[0]);
+    var cells_opt: opt[int] = parse_int_dec([cln]parts[1]);
+    if (.len(ranges) == 0) { return nil; };
+    when(cells_opt) {
+        on(c) {
+            if (c < 1 or c > 4) { return nil; };
+            var entry: NarrowSymbolEntry = { ranges = ranges, cells = c };
+            return entry;
+        }
+        * { return nil; }
+    };
+};
+
+fun[exp] ranges_contain(ranges[bor]: vec[CodepointRange], cp: int): bol = {
+    var n: int = .len(ranges);
+    var[mut] i: int = 0;
+    while (i < n) {
+        if (cp >= ranges[i].start and cp <= ranges[i].end_in) { return true; };
+        i = i + 1;
+    };
+    return false;
+};
+
+fun[exp] lookup_symbol_map(entries[bor]: vec[SymbolMapEntry], cp: int): opt[str] = {
+    var n: int = .len(entries);
+    var[mut] i: int = 0;
+    while (i < n) {
+        if (ranges_contain([bor]entries[i].ranges, cp)) {
+            return [cln]entries[i].family;
+        };
+        i = i + 1;
+    };
+    return nil;
+};
+
+fun[exp] lookup_narrow_cells(entries[bor]: vec[NarrowSymbolEntry], cp: int): int = {
+    var n: int = .len(entries);
+    var[mut] i: int = 0;
+    while (i < n) {
+        if (ranges_contain([bor]entries[i].ranges, cp)) {
+            return entries[i].cells;
+        };
+        i = i + 1;
+    };
+    return 0;
+};

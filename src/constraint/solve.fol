@@ -1,0 +1,129 @@
+// Glyph placement solver mapping a rasterized glyph box into a terminal cell box with zero clipping.
+
+typ[exp] GlyphBox: rec = {
+    w: int,
+    h: int,
+    bearing_x: int,
+    bearing_y: int,
+};
+
+typ[exp] CellBox: rec = {
+    cell_w: int,
+    cell_h: int,
+    baseline: int,
+    optical_mid_y: int,
+    span_cells: int,
+};
+
+typ[exp] PlacementPlan: rec = {
+    target_w: int,
+    target_h: int,
+    dst_x: int,
+    dst_y: int,
+    out_w: int,
+    out_h: int,
+    needs_scale: bol,
+    scale: flt,
+};
+
+fun[] round_pos(v: flt): int = {
+    return .max(1, .flt_to_int(.flt_floor_f(v + 0.5)));
+};
+
+fun[exp] solve_placement(g[bor]: GlyphBox, c[bor]: CellBox, r[bor]: ConstraintRule): PlacementPlan = {
+    var span: int = .max(1, c.span_cells);
+    var out_w: int = .max(1, c.cell_w * span);
+    var out_h: int = .max(1, c.cell_h);
+    var avail_w: int = .max(1, out_w - r.pad_x * 2);
+    var avail_h: int = .max(1, out_h - r.pad_y * 2);
+
+    if (g.w <= 0 or g.h <= 0) {
+        return {
+            target_w = 0,
+            target_h = 0,
+            dst_x = 0,
+            dst_y = 0,
+            out_w = out_w,
+            out_h = out_h,
+            needs_scale = false,
+            scale = 1.0,
+        };
+    };
+
+    var[mut] tw: int = g.w;
+    var[mut] th: int = g.h;
+    var[mut] scale: flt = 1.0;
+    var[mut] needs_scale: bol = false;
+
+    if (r.fit == FIT_STRETCH) {
+        tw = avail_w;
+        th = avail_h;
+        scale = .int_to_flt(avail_w) / .int_to_flt(g.w);
+        needs_scale = (tw != g.w or th != g.h);
+    } else if (r.fit == FIT_CONTAIN) {
+        if (g.w > avail_w or g.h > avail_h) {
+            var sx: flt = .int_to_flt(avail_w) / .int_to_flt(g.w);
+            var sy: flt = .int_to_flt(avail_h) / .int_to_flt(g.h);
+            scale = sy;
+            if (sx < sy) { scale = sx; };
+            tw = .min(avail_w, round_pos(.int_to_flt(g.w) * scale));
+            th = .min(avail_h, round_pos(.int_to_flt(g.h) * scale));
+            needs_scale = true;
+        };
+    } else {
+        // FIT_NONE: safety shrink only when glyph exceeds out_w + 1 or out_h + 1.
+        if (g.w > out_w + 1 or g.h > out_h + 1) {
+            var sx: flt = .int_to_flt(out_w) / .int_to_flt(g.w);
+            var sy: flt = .int_to_flt(out_h) / .int_to_flt(g.h);
+            scale = sy;
+            if (sx < sy) { scale = sx; };
+            tw = .min(out_w, round_pos(.int_to_flt(g.w) * scale));
+            th = .min(out_h, round_pos(.int_to_flt(g.h) * scale));
+            needs_scale = true;
+        } else {
+            tw = .min(out_w, g.w);
+            th = .min(out_h, g.h);
+        };
+    };
+
+    var[mut] dst_x: int = r.pad_x;
+    if (r.align_h == ALIGN_H_CENTER) {
+        dst_x = (out_w - tw) / 2;
+    } else if (r.align_h == ALIGN_H_LEFT) {
+        dst_x = r.pad_x;
+    } else if (r.align_h == ALIGN_H_RIGHT) {
+        dst_x = out_w - r.pad_x - tw;
+    } else {
+        var[mut] bx: int = g.bearing_x;
+        if (needs_scale) { bx = round_pos(.int_to_flt(g.bearing_x) * scale); };
+        dst_x = bx;
+    };
+    if (dst_x < 0) { dst_x = 0; };
+    if (dst_x + tw > out_w) { dst_x = out_w - tw; };
+    if (dst_x < 0) { dst_x = 0; };
+
+    var[mut] dst_y: int = r.pad_y;
+    if (r.align_v == ALIGN_V_OPTICAL) {
+        dst_y = c.optical_mid_y - th / 2;
+    } else if (r.align_v == ALIGN_V_CENTER) {
+        dst_y = (out_h - th) / 2;
+    } else {
+        var[mut] by: int = g.bearing_y;
+        if (needs_scale) { by = round_pos(.int_to_flt(g.bearing_y) * scale); };
+        dst_y = c.baseline - by;
+    };
+    if (dst_y < 0) { dst_y = 0; };
+    if (dst_y + th > out_h) { dst_y = out_h - th; };
+    if (dst_y < 0) { dst_y = 0; };
+
+    return {
+        target_w = tw,
+        target_h = th,
+        dst_x = dst_x,
+        dst_y = dst_y,
+        out_w = out_w,
+        out_h = out_h,
+        needs_scale = needs_scale,
+        scale = scale,
+    };
+};

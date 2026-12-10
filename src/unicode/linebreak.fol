@@ -1,0 +1,93 @@
+// UAX #14 line-break class lookup and opportunity computation for rich text wrapping.
+
+con[exp] BREAK_PROHIBITED: int = 0;
+con[exp] BREAK_ALLOWED: int = 1;
+con[exp] BREAK_MANDATORY: int = 2;
+
+con[exp] LB_BK: int = 0;
+con[exp] LB_CR: int = 1;
+con[exp] LB_LF: int = 2;
+con[exp] LB_SP: int = 3;
+con[exp] LB_ZW: int = 4;
+con[exp] LB_OP: int = 5;
+con[exp] LB_CL: int = 6;
+con[exp] LB_EX: int = 7;
+con[exp] LB_IS: int = 8;
+con[exp] LB_HY: int = 9;
+con[exp] LB_BA: int = 10;
+con[exp] LB_AL: int = 11;
+con[exp] LB_NU: int = 12;
+con[exp] LB_ID: int = 13;
+con[exp] LB_CM: int = 14;
+con[exp] LB_GL: int = 15;
+con[exp] LB_WJ: int = 16;
+
+fun[exp] lb_class(cp: int): int = {
+    if (cp == 10) { return LB_LF; };
+    if (cp == 13) { return LB_CR; };
+    if (cp == 11 or cp == 12 or cp == 133 or cp == 8232 or cp == 8233) { return LB_BK; };
+    if (cp == 32) { return LB_SP; };
+    if (cp == 8203) { return LB_ZW; };
+    if (cp == 160 or cp == 8239) { return LB_GL; };
+    if (cp == 8288 or cp == 65279) { return LB_WJ; };
+    if (cp == 40 or cp == 91 or cp == 123 or cp == 171 or cp == 8220 or cp == 12296 or cp == 12298 or cp == 12300 or cp == 12302 or cp == 12304 or cp == 65288) {
+        return LB_OP;
+    };
+    if (cp == 41 or cp == 93 or cp == 125 or cp == 187 or cp == 8221 or cp == 12297 or cp == 12299 or cp == 12301 or cp == 12303 or cp == 12305 or cp == 65289) {
+        return LB_CL;
+    };
+    if (cp == 33 or cp == 63 or cp == 65281 or cp == 65311) { return LB_EX; };
+    if (cp == 44 or cp == 46 or cp == 58 or cp == 59 or cp == 12289 or cp == 12290 or cp == 65292 or cp == 65294) {
+        return LB_IS;
+    };
+    if (cp == 45) { return LB_HY; };
+    if (cp == 9 or cp == 47 or cp == 173 or cp == 8208 or cp == 8211 or cp == 8212) { return LB_BA; };
+    if (cp >= 48 and cp <= 57) { return LB_NU; };
+    if (is_zero_width(cp)) { return LB_CM; };
+    var sc: int = detect_script(cp);
+    if (is_cjk_script(sc) or is_emoji_presentation(cp)) { return LB_ID; };
+    return LB_AL;
+};
+
+// Returns break opportunity after each codepoint index `i` (length == len(cps)).
+fun[exp] break_opportunities(cps[bor]: vec[int]): vec[int] = {
+    var n: int = .len(cps);
+    var[mut] out: vec[int] = {};
+    out.reserve(n);
+    var[mut] i: int = 0;
+    while (i < n) {
+        var cur: int = lb_class(cps[i]);
+        if (i + 1 == n) {
+            out.push(BREAK_MANDATORY);
+        } else {
+            var nxt: int = lb_class(cps[i + 1]);
+            var[mut] kind: int = BREAK_PROHIBITED;
+            if (cur == LB_BK or cur == LB_LF) {
+                kind = BREAK_MANDATORY;
+            } else if (cur == LB_CR and nxt == LB_LF) {
+                kind = BREAK_PROHIBITED;
+            } else if (cur == LB_CR) {
+                kind = BREAK_MANDATORY;
+            } else if (nxt == LB_BK or nxt == LB_CR or nxt == LB_LF or nxt == LB_SP or nxt == LB_ZW) {
+                kind = BREAK_PROHIBITED;
+            } else if (cur == LB_ZW) {
+                kind = BREAK_ALLOWED;
+            } else if (nxt == LB_CM or nxt == LB_WJ or cur == LB_WJ) {
+                kind = BREAK_PROHIBITED;
+            } else if (cur == LB_GL or nxt == LB_GL) {
+                kind = BREAK_PROHIBITED;
+            } else if (cur == LB_OP or nxt == LB_CL or nxt == LB_EX or nxt == LB_IS) {
+                kind = BREAK_PROHIBITED;
+            } else if (cur == LB_SP) {
+                kind = BREAK_ALLOWED;
+            } else if (cur == LB_BA or (cur == LB_HY and nxt != LB_NU)) {
+                kind = BREAK_ALLOWED;
+            } else if (cur == LB_ID or nxt == LB_ID) {
+                kind = BREAK_ALLOWED;
+            };
+            out.push(kind);
+        };
+        i = i + 1;
+    };
+    return out;
+};

@@ -1,0 +1,143 @@
+// Kitty OSC 66 sized text rasterization supporting integer scales 1..7 and fractional n/d sizing.
+
+con[exp] HALIGN_LEFT: int = 0;
+con[exp] HALIGN_CENTER: int = 1;
+con[exp] HALIGN_RIGHT: int = 2;
+
+con[exp] VALIGN_TOP: int = 0;
+con[exp] VALIGN_CENTER: int = 1;
+con[exp] VALIGN_BOTTOM: int = 2;
+
+typ[exp] SizedTextSpec: rec = {
+    scale: int,
+    frac_num: int,
+    frac_den: int,
+    halign: int,
+    valign: int,
+};
+
+fun[exp] default_sized(scale: int): SizedTextSpec = {
+    var s: int = .max(1, .min(7, scale));
+    return {
+        scale = s,
+        frac_num = 1,
+        frac_den = 1,
+        halign = HALIGN_LEFT,
+        valign = VALIGN_TOP,
+    };
+};
+
+pro[exp] rasterize_sized_mono(
+    sys[mut, bor]: fontdb::FontSystem,
+    face_id: int,
+    glyph_id: int,
+    cp: int,
+    sp[bor]: SizedTextSpec,
+): RasterResult = {
+    var s: int = .max(1, .min(7, sp.scale));
+    var num: int = .max(1, sp.frac_num);
+    var den: int = .max(1, sp.frac_den);
+    var box_w: int = .max(1, sys.cell.cell_w * s);
+    var box_h: int = .max(1, sys.cell.cell_h * s);
+
+    if (face_id < 0 or face_id >= .len(sys.table.metas)) {
+        return empty_result(box_w, box_h);
+    };
+
+    var cal_px: int = sys.table.metas[face_id].calib.calibrated_px;
+    var is_scalable: bol = sys.table.metas[face_id].is_scalable;
+    var scaled_px: int = .max(4, (cal_px * s * num) / den);
+
+    var[mut] loaded: bol = false;
+    var[mut] bw: int = 0;
+    var[mut] bh: int = 0;
+    var[mut] gray: vec[u8] = {};
+
+    var fopt: opt[ft::FtFace] = fontdb::take_ft_face([mut, bor]sys.ft_faces, face_id);
+    when(fopt) {
+        on(f) {
+            fontdb::apply_ft_pixel_size([bor]f, scaled_px, is_scalable);
+            var flags: i32 = .narrow(.bit_or(FT_LOAD_RENDER, FT_LOAD_TARGET_LIGHT)) || 0;
+            var gid_u32: u32 = .narrow(glyph_id) || 0;
+            var err: i32 = ft::FT_Load_Glyph([bor]f, gid_u32, flags);
+            var err_i: int = .widen(err);
+            if (err_i == 0) {
+                var slot: ft::FtGlyphSlot = ft::FT_Face_glyph([bor]f);
+                var bmp: ft::FtBitmap = ft::FtGlyphSlot_bitmap([bor]slot);
+                bw = .widen(ft::FtBitmap_width([bor]bmp));
+                bh = .widen(ft::FtBitmap_rows([bor]bmp));
+                var pitch: int = .widen(ft::FtBitmap_pitch([bor]bmp));
+                var pmode: int = .widen(ft::FtBitmap_pixel_mode([bor]bmp));
+                if (bw > 0 and bh > 0) {
+                    var[mut] abs_p: int = pitch;
+                    if (abs_p < 0) { abs_p = 0 - abs_p; };
+                    var raw: vec[u8] = ft::FtBitmap_buffer([bor]bmp, abs_p * bh);
+                    gray = extract_gray_bitmap([bor]raw, bw, bh, pitch, pmode);
+                    loaded = true;
+                };
+            };
+            fontdb::apply_ft_pixel_size([bor]f, cal_px, is_scalable);
+            fontdb::put_ft_face([mut, bor]sys.ft_faces, face_id, [mov]f);
+        }
+        * { return empty_result(box_w, box_h); }
+    };
+
+    var[mut] canvas: vec[u8] = {};
+    var total: int = box_w * box_h;
+    canvas.reserve(total);
+    var[mut] zi: int = 0;
+    while (zi < total) {
+        canvas.push(0);
+        zi = zi + 1;
+    };
+
+    if (not loaded or bw <= 0 or bh <= 0) {
+        return {
+            ok = loaded,
+            image = { kind = cache::IMG_MONO8, w = box_w, h = box_h, bytes = canvas },
+            dst_x = 0,
+            dst_y = 0,
+            ink_w = 0,
+            ink_h = 0,
+            clipped_pixels = 0,
+            used_vector_refit = false,
+            used_px = scaled_px,
+        };
+    };
+
+    var[mut] sw: int = bw;
+    var[mut] sh: int = bh;
+    if (sw > box_w or sh > box_h) {
+        var sx: flt = .int_to_flt(box_w) / .int_to_flt(sw);
+        var sy: flt = .int_to_flt(box_h) / .int_to_flt(sh);
+        var[mut] sc: flt = sx;
+        if (sy < sc) { sc = sy; };
+        var dw: int = .max(1, .min(box_w, .flt_to_int(.int_to_flt(sw) * sc)));
+        var dh: int = .max(1, .min(box_h, .flt_to_int(.int_to_flt(sh) * sc)));
+        gray = downscale_mono([bor]gray, sw, sh, dw, dh);
+        sw = dw;
+        sh = dh;
+    };
+
+    var[mut] dx: int = 0;
+    if (sp.halign == HALIGN_CENTER) { dx = (box_w - sw) / 2; }
+    else if (sp.halign == HALIGN_RIGHT) { dx = box_w - sw; };
+    var[mut] dy: int = 0;
+    if (sp.valign == VALIGN_CENTER) { dy = (box_h - sh) / 2; }
+    else if (sp.valign == VALIGN_BOTTOM) { dy = box_h - sh; };
+    if (dx < 0) { dx = 0; };
+    if (dy < 0) { dy = 0; };
+
+    var clipped: int = blit_mono_into_cell([mut, bor]canvas, box_w, box_h, [bor]gray, sw, sh, dx, dy);
+    return {
+        ok = true,
+        image = { kind = cache::IMG_MONO8, w = box_w, h = box_h, bytes = canvas },
+        dst_x = dx,
+        dst_y = dy,
+        ink_w = sw,
+        ink_h = sh,
+        clipped_pixels = clipped,
+        used_vector_refit = false,
+        used_px = scaled_px,
+    };
+};

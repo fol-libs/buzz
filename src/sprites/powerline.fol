@@ -1,0 +1,236 @@
+// Powerline (U+E0B0..E0D7) and FiraCode progress/spinner (U+EE00..EE0B) sprites.
+
+fun[] clamp01(v: flt): flt = {
+    if (v < 0.0) { return 0.0; };
+    if (v > 1.0) { return 1.0; };
+    return v;
+};
+
+pro[] draw_triangle_right(buf[mut, bor]: vec[u8], w: int, h: int, filled: bol): non = {
+    var wf: flt = .int_to_flt(w);
+    var hf: flt = .int_to_flt(h);
+    var half_h: flt = hf * 0.5;
+    var thick: flt = .int_to_flt(.max(1, (w + 6) / 8));
+    var[mut] y: int = 0;
+    while (y < h) {
+        var py: flt = .int_to_flt(y) + 0.5;
+        var dy: flt = py - half_h;
+        if (dy < 0.0) { dy = 0.0 - dy; };
+        var edge_x: flt = wf * (1.0 - dy / half_h);
+        var[mut] x: int = 0;
+        while (x < w) {
+            var px: flt = .int_to_flt(x) + 0.5;
+            if (filled) {
+                var cov: flt = clamp01(edge_x - px + 0.5);
+                if (cov > 0.0) { set_px(buf, w, h, x, y, .flt_to_int(cov * 255.0)); };
+            } else {
+                var dist: flt = px - edge_x;
+                if (dist < 0.0) { dist = 0.0 - dist; };
+                var cov: flt = clamp01(thick * 0.5 + 0.5 - dist);
+                if (cov > 0.0) { set_px(buf, w, h, x, y, .flt_to_int(cov * 255.0)); };
+            };
+            x = x + 1;
+        };
+        y = y + 1;
+    };
+    return;
+};
+
+pro[] draw_triangle_left(buf[mut, bor]: vec[u8], w: int, h: int, filled: bol): non = {
+    var wf: flt = .int_to_flt(w);
+    var hf: flt = .int_to_flt(h);
+    var half_h: flt = hf * 0.5;
+    var thick: flt = .int_to_flt(.max(1, (w + 6) / 8));
+    var[mut] y: int = 0;
+    while (y < h) {
+        var py: flt = .int_to_flt(y) + 0.5;
+        var dy: flt = py - half_h;
+        if (dy < 0.0) { dy = 0.0 - dy; };
+        var edge_x: flt = wf * (dy / half_h);
+        var[mut] x: int = 0;
+        while (x < w) {
+            var px: flt = .int_to_flt(x) + 0.5;
+            if (filled) {
+                var cov: flt = clamp01(px - edge_x + 0.5);
+                if (cov > 0.0) { set_px(buf, w, h, x, y, .flt_to_int(cov * 255.0)); };
+            } else {
+                var dist: flt = px - edge_x;
+                if (dist < 0.0) { dist = 0.0 - dist; };
+                var cov: flt = clamp01(thick * 0.5 + 0.5 - dist);
+                if (cov > 0.0) { set_px(buf, w, h, x, y, .flt_to_int(cov * 255.0)); };
+            };
+            x = x + 1;
+        };
+        y = y + 1;
+    };
+    return;
+};
+
+pro[] draw_semicircle(buf[mut, bor]: vec[u8], w: int, h: int, right_cap: bol, filled: bol): non = {
+    var wf: flt = .int_to_flt(w);
+    var hf: flt = .int_to_flt(h);
+    var ry: flt = hf * 0.5;
+    var[mut] cx: flt = wf;
+    if (right_cap) { cx = 0.0; };
+    var thick: flt = .int_to_flt(.max(1, (w + 6) / 8));
+    var[mut] y: int = 0;
+    while (y < h) {
+        var py: flt = .int_to_flt(y) + 0.5;
+        var ny: flt = (py - ry) / ry;
+        var[mut] x: int = 0;
+        while (x < w) {
+            var px: flt = .int_to_flt(x) + 0.5;
+            var nx: flt = (px - cx) / wf;
+            var r: flt = sqrt_f(nx * nx + ny * ny);
+            var dist_px: flt = (r - 1.0) * wf;
+            if (filled) {
+                var cov: flt = clamp01(0.5 - dist_px);
+                if (cov > 0.0) { set_px(buf, w, h, x, y, .flt_to_int(cov * 255.0)); };
+            } else {
+                var[mut] ad: flt = dist_px;
+                if (ad < 0.0) { ad = 0.0 - ad; };
+                var cov: flt = clamp01(thick * 0.5 + 0.5 - ad);
+                if (cov > 0.0) { set_px(buf, w, h, x, y, .flt_to_int(cov * 255.0)); };
+            };
+            x = x + 1;
+        };
+        y = y + 1;
+    };
+    return;
+};
+
+pro[] draw_diag_wedge(buf[mut, bor]: vec[u8], w: int, h: int, corner: int, filled: bol): non = {
+    // corner: 0=lower-left, 1=lower-right, 2=upper-left, 3=upper-right.
+    var wf: flt = .int_to_flt(w);
+    var hf: flt = .int_to_flt(h);
+    var thick: flt = .int_to_flt(.max(1, (w + 6) / 8));
+    var[mut] y: int = 0;
+    while (y < h) {
+        var ny: flt = (.int_to_flt(y) + 0.5) / hf;
+        var[mut] x: int = 0;
+        while (x < w) {
+            var nx: flt = (.int_to_flt(x) + 0.5) / wf;
+            var[mut] signed: flt = 0.0;
+            if (corner == 0) { signed = ny - nx; }
+            else if (corner == 1) { signed = nx + ny - 1.0; }
+            else if (corner == 2) { signed = 1.0 - nx - ny; }
+            else { signed = nx - ny; };
+            var px_d: flt = signed * wf;
+            if (filled) {
+                var cov: flt = clamp01(px_d + 0.5);
+                if (cov > 0.0) { set_px(buf, w, h, x, y, .flt_to_int(cov * 255.0)); };
+            } else {
+                var[mut] ad: flt = px_d;
+                if (ad < 0.0) { ad = 0.0 - ad; };
+                var cov: flt = clamp01(thick * 0.5 + 0.5 - ad);
+                if (cov > 0.0) { set_px(buf, w, h, x, y, .flt_to_int(cov * 255.0)); };
+            };
+            x = x + 1;
+        };
+        y = y + 1;
+    };
+    return;
+};
+
+pro[exp] rasterize_powerline(buf[mut, bor]: vec[u8], cp: int, w: int, h: int): non = {
+    if (cp == 57520) { draw_triangle_right(buf, w, h, true); return; };
+    if (cp == 57521) { draw_triangle_right(buf, w, h, false); return; };
+    if (cp == 57522) { draw_triangle_left(buf, w, h, true); return; };
+    if (cp == 57523) { draw_triangle_left(buf, w, h, false); return; };
+    if (cp == 57524) { draw_semicircle(buf, w, h, true, true); return; };
+    if (cp == 57525) { draw_semicircle(buf, w, h, true, false); return; };
+    if (cp == 57526) { draw_semicircle(buf, w, h, false, true); return; };
+    if (cp == 57527) { draw_semicircle(buf, w, h, false, false); return; };
+    if (cp == 57528) { draw_diag_wedge(buf, w, h, 0, true); return; };
+    if (cp == 57529) { draw_diag_wedge(buf, w, h, 0, false); return; };
+    if (cp == 57530) { draw_diag_wedge(buf, w, h, 1, true); return; };
+    if (cp == 57531) { draw_diag_wedge(buf, w, h, 1, false); return; };
+    if (cp == 57532) { draw_diag_wedge(buf, w, h, 2, true); return; };
+    if (cp == 57533) { draw_diag_wedge(buf, w, h, 2, false); return; };
+    if (cp == 57534) { draw_diag_wedge(buf, w, h, 3, true); return; };
+    if (cp == 57535) { draw_diag_wedge(buf, w, h, 3, false); return; };
+    // Remaining Powerline extras (U+E0C0..E0D7): directional separator fallback.
+    if (cp >= 57536 and cp <= 57559) {
+        if ((cp % 2) == 0) { draw_triangle_right(buf, w, h, true); }
+        else { draw_triangle_left(buf, w, h, true); };
+        return;
+    };
+    return;
+};
+
+pro[exp] rasterize_progress(buf[mut, bor]: vec[u8], cp: int, w: int, h: int): non = {
+    var t: int = .max(1, (w + 5) / 10);
+    var top: int = h / 4;
+    var bot: int = h - h / 4;
+    var pad: int = .max(1, t + 1);
+    if (cp == 60928) {
+        fill_rect(buf, w, h, 0, top, t, bot, 255);
+        fill_rect(buf, w, h, 0, top, w, top + t, 255);
+        fill_rect(buf, w, h, 0, bot - t, w, bot, 255);
+        return;
+    };
+    if (cp == 60929) {
+        fill_rect(buf, w, h, 0, top, w, top + t, 255);
+        fill_rect(buf, w, h, 0, bot - t, w, bot, 255);
+        return;
+    };
+    if (cp == 60930) {
+        fill_rect(buf, w, h, w - t, top, w, bot, 255);
+        fill_rect(buf, w, h, 0, top, w, top + t, 255);
+        fill_rect(buf, w, h, 0, bot - t, w, bot, 255);
+        return;
+    };
+    if (cp == 60931) {
+        fill_rect(buf, w, h, 0, top, t, bot, 255);
+        fill_rect(buf, w, h, 0, top, w, top + t, 255);
+        fill_rect(buf, w, h, 0, bot - t, w, bot, 255);
+        fill_rect(buf, w, h, pad, top + pad, w, bot - pad, 255);
+        return;
+    };
+    if (cp == 60932) {
+        fill_rect(buf, w, h, 0, top, w, top + t, 255);
+        fill_rect(buf, w, h, 0, bot - t, w, bot, 255);
+        fill_rect(buf, w, h, 0, top + pad, w, bot - pad, 255);
+        return;
+    };
+    if (cp == 60933) {
+        fill_rect(buf, w, h, w - t, top, w, bot, 255);
+        fill_rect(buf, w, h, 0, top, w, top + t, 255);
+        fill_rect(buf, w, h, 0, bot - t, w, bot, 255);
+        fill_rect(buf, w, h, 0, top + pad, w - pad, bot - pad, 255);
+        return;
+    };
+    // Spinners U+EE06..EE0B (6 rotating ring segments).
+    var seg: int = cp - 60934;
+    var cx: flt = .int_to_flt(w) * 0.5;
+    var cy: flt = .int_to_flt(h) * 0.5;
+    var rad: flt = .int_to_flt(.min(w, h)) * 0.36;
+    var half_t: flt = .int_to_flt(.max(1, t)) * 0.65;
+    var[mut] y: int = 0;
+    while (y < h) {
+        var dy: flt = .int_to_flt(y) + 0.5 - cy;
+        var[mut] x: int = 0;
+        while (x < w) {
+            var dx: flt = .int_to_flt(x) + 0.5 - cx;
+            var r: flt = sqrt_f(dx * dx + dy * dy);
+            var dr: flt = r - rad;
+            if (dr < 0.0) { dr = 0.0 - dr; };
+            if (dr <= half_t + 0.5) {
+                var[mut] active: bol = false;
+                if (seg == 0 and dy <= 0.0 and dx >= 0.0) { active = true; };
+                if (seg == 1 and dx >= 0.0) { active = true; };
+                if (seg == 2 and dy >= 0.0 and dx >= 0.0) { active = true; };
+                if (seg == 3 and dy >= 0.0 and dx <= 0.0) { active = true; };
+                if (seg == 4 and dx <= 0.0) { active = true; };
+                if (seg == 5 and dy <= 0.0 and dx <= 0.0) { active = true; };
+                if (active) {
+                    var cov: flt = clamp01(half_t + 0.5 - dr);
+                    set_px(buf, w, h, x, y, .flt_to_int(cov * 255.0));
+                };
+            };
+            x = x + 1;
+        };
+        y = y + 1;
+    };
+    return;
+};

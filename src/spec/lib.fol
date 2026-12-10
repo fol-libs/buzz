@@ -1,0 +1,152 @@
+// Font specification parser supporting family, style, postscript_name, full_name, weight, slant, features, and axes.
+
+use std: pkg = {"std"};
+
+con[exp] WEIGHT_THIN: int = 100;
+con[exp] WEIGHT_EXTRALIGHT: int = 200;
+con[exp] WEIGHT_LIGHT: int = 300;
+con[exp] WEIGHT_REGULAR: int = 400;
+con[exp] WEIGHT_MEDIUM: int = 500;
+con[exp] WEIGHT_SEMIBOLD: int = 600;
+con[exp] WEIGHT_BOLD: int = 700;
+con[exp] WEIGHT_EXTRABOLD: int = 800;
+con[exp] WEIGHT_BLACK: int = 900;
+
+con[exp] SLANT_NORMAL: int = 0;
+con[exp] SLANT_ITALIC: int = 1;
+con[exp] SLANT_OBLIQUE: int = 2;
+
+typ[exp] FontSpec: rec = {
+    family: str,
+    style: str,
+    postscript_name: str,
+    full_name: str,
+    weight: int,
+    slant: int,
+    features: vec[FeatureTag],
+    axes: vec[VarAxis],
+};
+
+fun[exp] default_spec(family: str): FontSpec = {
+    return {
+        family = family,
+        style = "",
+        postscript_name = "",
+        full_name = "",
+        weight = WEIGHT_REGULAR,
+        slant = SLANT_NORMAL,
+        features = {},
+        axes = {},
+    };
+};
+
+fun[] to_lower_ascii(s: str): str = {
+    var raw: vec[u8] = .str_bytes(s);
+    var n: int = .len(raw);
+    var[mut] out: vec[u8] = {};
+    out.reserve(n);
+    var[mut] i: int = 0;
+    while (i < n) {
+        var b: int = .widen(raw[i]);
+        if (b >= 65 and b <= 90) {
+            out.push(.narrow(b + 32) || 0);
+        } else {
+            out.push(raw[i]);
+        };
+        i = i + 1;
+    };
+    return .str_from_bytes(out);
+};
+
+fun[exp] weight_from_name(raw: str): int = {
+    var parsed: opt[int] = parse_int_dec(raw);
+    when(parsed) {
+        on(v) { return .max(100, .min(900, v)); }
+        * { }
+    };
+    var lo: str = to_lower_ascii(trim(raw));
+    if (lo == "thin") { return WEIGHT_THIN; };
+    if (lo == "extralight" or lo == "ultralight") { return WEIGHT_EXTRALIGHT; };
+    if (lo == "light") { return WEIGHT_LIGHT; };
+    if (lo == "medium") { return WEIGHT_MEDIUM; };
+    if (lo == "semibold" or lo == "demibold") { return WEIGHT_SEMIBOLD; };
+    if (lo == "bold") { return WEIGHT_BOLD; };
+    if (lo == "extrabold" or lo == "ultrabold") { return WEIGHT_EXTRABOLD; };
+    if (lo == "black" or lo == "heavy") { return WEIGHT_BLACK; };
+    return WEIGHT_REGULAR;
+};
+
+fun[exp] slant_from_name(raw: str): int = {
+    var lo: str = to_lower_ascii(trim(raw));
+    if (lo == "italic") { return SLANT_ITALIC; };
+    if (lo == "oblique") { return SLANT_OBLIQUE; };
+    return SLANT_NORMAL;
+};
+
+// Parse either a plain family name ("IBM Plex Mono") or key=value clauses separated by spaces/colons.
+fun[exp] parse_font_spec(raw: str): FontSpec = {
+    var t: str = trim(raw);
+    var[mut] out: FontSpec = default_spec("");
+    var n: int = .len(t);
+    if (n == 0) { return out; };
+    var[mut] has_kv: bol = false;
+    var[mut] i: int = 0;
+    while (i < n) {
+        if (std::strn::byte_at(t, i) == 61) { has_kv = true; break; };
+        i = i + 1;
+    };
+    if (not has_kv) {
+        out.family = t;
+        return out;
+    };
+    // Tokenize on whitespace or ':' while preserving quoted values.
+    var[mut] pos: int = 0;
+    while (pos < n) {
+        while (pos < n) {
+            var c: int = std::strn::byte_at(t, pos);
+            if (c == 32 or c == 9 or c == 58) { pos = pos + 1; } else { break; };
+        };
+        if (pos >= n) { break; };
+        var k_start: int = pos;
+        var[mut] eq_pos: int = 0 - 1;
+        while (pos < n) {
+            var c: int = std::strn::byte_at(t, pos);
+            if (c == 61) { eq_pos = pos; pos = pos + 1; break; };
+            if (c == 32 or c == 9 or c == 58) { break; };
+            pos = pos + 1;
+        };
+        if (eq_pos < 0) {
+            var bare: str = trim(std::strn::sub(t, k_start, pos - k_start));
+            if (.len(out.family) == 0) { out.family = bare; };
+        } else {
+            var key: str = to_lower_ascii(trim(std::strn::sub(t, k_start, eq_pos - k_start)));
+            var[mut] val: str = "";
+            if (pos < n and (std::strn::byte_at(t, pos) == 34 or std::strn::byte_at(t, pos) == 39)) {
+                var quote: int = std::strn::byte_at(t, pos);
+                pos = pos + 1;
+                var v_start: int = pos;
+                while (pos < n and std::strn::byte_at(t, pos) != quote) { pos = pos + 1; };
+                val = std::strn::sub(t, v_start, pos - v_start);
+                if (pos < n) { pos = pos + 1; };
+            } else {
+                var v_start: int = pos;
+                while (pos < n) {
+                    var c: int = std::strn::byte_at(t, pos);
+                    if (c == 32 or c == 9) { break; };
+                    if (c == 58 and key != "features") { break; };
+                    pos = pos + 1;
+                };
+                val = std::strn::sub(t, v_start, pos - v_start);
+            };
+            if (key == "family") { out.family = val; }
+            else if (key == "style") { out.style = val; }
+            else if (key == "postscript_name" or key == "ps") { out.postscript_name = val; }
+            else if (key == "full_name") { out.full_name = val; }
+            else if (key == "weight") { out.weight = weight_from_name(val); }
+            else if (key == "slant") { out.slant = slant_from_name(val); }
+            else if (key == "features") { out.features = parse_features(val); }
+            else if (key == "axes") { out.axes = parse_axes(val); };
+        };
+    };
+    return out;
+};

@@ -1,0 +1,108 @@
+// CLI inspection subcommands: list, metrics, resolve.
+
+fun[] spacing_label(spacing: int): str = {
+    if (spacing >= 100) { return "mono"; };
+    return "prop";
+};
+
+pro[exp] cmd_list(opts[bor]: CliOpts): int = {
+    var[mut] sys: fontdb::FontSystem = fontdb::init([cln]opts.font_spec, opts.pt_size, opts.dpi) || on(err) {
+        println("error: " + err);
+        return 1;
+    };
+    var fonts: vec[fontdb::InstalledFont] = fontdb::list_fonts([bor]sys);
+    var n: int = .len(fonts);
+    println("Installed fonts: " + .int_to_str(n));
+    var[mut] i: int = 0;
+    while (i < n) {
+        var spc: str = spacing_label(fonts[i].spacing);
+        println(
+            fonts[i].family
+            + " | "
+            + fonts[i].style
+            + " | w="
+            + .int_to_str(fonts[i].weight)
+            + " | "
+            + spc
+            + " | "
+            + fonts[i].path,
+        );
+        i = i + 1;
+    };
+    fontdb::close([mov]sys);
+    return 0;
+};
+
+pro[exp] cmd_metrics(opts[bor]: CliOpts): int = {
+    var[mut] sys: fontdb::FontSystem = fontdb::init([cln]opts.font_spec, opts.pt_size, opts.dpi) || on(err) {
+        println("error: " + err);
+        return 1;
+    };
+    var reg_id: int = sys.caches.primary_ids[0];
+    println("family:       " + sys.table.metas[reg_id].family);
+    println("style:        " + sys.table.metas[reg_id].style_name);
+    println("postscript:   " + sys.table.metas[reg_id].postscript_name);
+    println("path:         " + sys.table.metas[reg_id].path);
+    println("pt / dpi:     " + fmt_flt(sys.pt_size, 1) + " pt @ " + fmt_flt(sys.dpi, 1) + " dpi");
+    println("primary_px:   " + .int_to_str(sys.primary_px) + " px");
+    println("cell:         " + .int_to_str(sys.cell.cell_w) + "x" + .int_to_str(sys.cell.cell_h) + " px");
+    println("baseline:     " + .int_to_str(sys.cell.baseline) + " px");
+    println("optical_mid:  " + .int_to_str(sys.cell.optical_mid_y) + " px");
+    println("cap / x_h:    " + .int_to_str(sys.cell.cap_height) + " / " + .int_to_str(sys.cell.x_height) + " px");
+    println("underline:    y=" + .int_to_str(sys.cell.underline_y) + " h=" + .int_to_str(sys.cell.underline_h));
+    println("strikeout:    y=" + .int_to_str(sys.cell.strike_y) + " h=" + .int_to_str(sys.cell.strike_h));
+    println("loaded faces: " + .int_to_str(.len(sys.table.metas)));
+    fontdb::close([mov]sys);
+    return 0;
+};
+
+pro[exp] cmd_resolve(opts[bor]: CliOpts): int = {
+    var[mut] sys: fontdb::FontSystem = fontdb::init([cln]opts.font_spec, opts.pt_size, opts.dpi) || on(err) {
+        println("error: " + err);
+        return 1;
+    };
+    apply_maps([mut, bor]sys, opts);
+    var cps: vec[int] = unicode::decode_utf8([cln]opts.text);
+    var n: int = .len(cps);
+    var[mut] i: int = 0;
+    while (i < n) {
+        var cp: int = cps[i];
+        var cat: int = unicode::classify_category(cp);
+        var sc: int = unicode::detect_script(cp);
+        var pref_col: bol = cat == unicode::CAT_EMOJI;
+        var res: fontdb::ResolvedGlyph = fontdb::resolve_glyph([mut, bor]sys, cp, 0, pref_col, false);
+        var[mut] face_desc: str = "<missing>";
+        if (res.is_sprite) {
+            face_desc = "<analytical sprite>";
+        } else if (res.found and res.face_id >= 0 and res.face_id < .len(sys.table.metas)) {
+            var fid: int = res.face_id;
+            face_desc = sys.table.metas[fid].family
+            + " ["
+            + sys.table.metas[fid].style_name
+            + "] gid="
+            + .int_to_str(res.glyph_id)
+            + " cal_px="
+            + .int_to_str(sys.table.metas[fid].calib.calibrated_px)
+            + " scale="
+            + fmt_flt(sys.table.metas[fid].calib.scale_ratio, 3)
+            + " bshift="
+            + .int_to_str(sys.table.metas[fid].calib.baseline_shift);
+        };
+        println(
+            fmt_cp(cp)
+            + " ("
+            + unicode::encode_cp(cp)
+            + ") cat="
+            + unicode::category_name(cat)
+            + " script="
+            + unicode::script_name(sc)
+            + " tier="
+            + fontdb::tier_name(res.tier)
+            + " -> "
+            + face_desc,
+        );
+        i = i + 1;
+    };
+    fontdb::close([mov]sys);
+    return 0;
+};

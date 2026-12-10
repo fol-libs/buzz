@@ -1,0 +1,45 @@
+// Pure-FOL unit tests for buzz::sprites (Braille, Box drawing, Blocks, Powerline, Progress, Ext).
+
+fun[] u8i(b: u8): int = {
+    return .widen(b);
+};
+
+fun[] count_nonzero(buf[bor]: vec[u8]): int = {
+    var n: int = .len(buf);
+    var[mut] c: int = 0;
+    var[mut] i: int = 0;
+    while (i < n) {
+        if (u8i(buf[i]) > 0) { c = c + 1; };
+        i = i + 1;
+    };
+    return c;
+};
+
+pro[] run_sprites(): int = {
+    var[mut] bad: int = 0;
+
+    var hline: vec[u8] = sprites::sprite_rasterize_u8(9472, 10, 18);
+    bad = bad + expect_ok("sprites", "box hline touches left & right", u8i(hline[9 * 10 + 0]) == 255 and u8i(hline[9 * 10 + 9]) == 255);
+
+    var vline: vec[u8] = sprites::sprite_rasterize_u8(9474, 10, 18);
+    bad = bad + expect_ok("sprites", "box vline touches top & bottom", u8i(vline[0 * 10 + 5]) == 255 and u8i(vline[17 * 10 + 5]) == 255);
+
+    var fblk: vec[u8] = sprites::sprite_rasterize_u8(9608, 10, 18);
+    bad = bad + expect_ok("sprites", "full block 180/180 px", count_nonzero([bor]fblk) == 180);
+
+    var b0: vec[u8] = sprites::sprite_rasterize_u8(10240, 10, 18);
+    var bf: vec[u8] = sprites::sprite_rasterize_u8(10495, 10, 18);
+    bad = bad + expect_ok("sprites", "braille empty == 0", count_nonzero([bor]b0) == 0);
+    bad = bad + expect_ok("sprites", "braille full non-empty", count_nonzero([bor]bf) >= 16);
+
+    var pl: vec[u8] = sprites::sprite_rasterize_u8(57520, 10, 18);
+    bad = bad + expect_ok("sprites", "powerline left filled", u8i(pl[9 * 10 + 0]) == 255);
+    bad = bad + expect_ok("sprites", "powerline top-right empty", u8i(pl[0 * 10 + 9]) == 0);
+
+    var sext: vec[u8] = sprites::sprite_rasterize_u8(129792, 10, 18);
+    var oct: vec[u8] = sprites::sprite_rasterize_u8(118016, 10, 18);
+    bad = bad + expect_ok("sprites", "sextant non-empty", count_nonzero([bor]sext) > 0);
+    bad = bad + expect_ok("sprites", "octant non-empty", count_nonzero([bor]oct) > 0);
+
+    return bad;
+};

@@ -1,0 +1,173 @@
+// FreeType2 face metric probing, HarfBuzz size sync, and per-face calibration computation.
+
+con FT_LOAD_DEFAULT: int = 0;
+con FT_LOAD_COLOR: int = 1048576;
+
+fun[] to_u32(v: int): u32 = {
+    return .narrow(v) || 0;
+};
+
+fun[] to_i32(v: int): i32 = {
+    return .narrow(v) || 0;
+};
+
+fun[] to_u64(v: int): u64 = {
+    return .narrow(v) || 0;
+};
+
+pro[exp] apply_ft_pixel_size(face[bor]: ft::FtFace, px: int, is_scalable: bol): non = {
+    var p: int = .max(1, px);
+    if (is_scalable) {
+        var _e: i32 = ft::FT_Set_Pixel_Sizes(face, 0, to_u32(p));
+    } else {
+        var n_strikes_i: i32 = ft::FT_Face_num_fixed_sizes(face);
+        var n_strikes: int = .widen(n_strikes_i);
+        if (n_strikes > 0) {
+            var _s: i32 = ft::FT_Select_Size(face, 0);
+        };
+    };
+    return;
+};
+
+pro[exp] sync_hb_size(hbf[bor]: hb::HbFont, px: int): non = {
+    var p: int = .max(1, px);
+    var scale64: i32 = to_i32(p * 64);
+    hb::hb_font_set_scale(hbf, scale64, scale64);
+    hb::hb_font_set_ppem(hbf, to_u32(p), to_u32(p));
+    return;
+};
+
+pro[] probe_glyph_box(face[bor]: ft::FtFace, cp: int, is_color: bol): vec[int] = {
+    var gid: u32 = ft::FT_Get_Char_Index(face, to_u64(cp));
+    var gid_i: int = .widen(gid);
+    if (gid_i == 0) { return { 0, 0, 0 }; };
+    var[mut] flags: i32 = to_i32(FT_LOAD_DEFAULT);
+    if (is_color) { flags = to_i32(FT_LOAD_COLOR); };
+    var err: i32 = ft::FT_Load_Glyph(face, gid, flags);
+    var err_i: int = .widen(err);
+    if (err_i != 0) { return { 0, 0, 0 }; };
+    var slot: ft::FtGlyphSlot = ft::FT_Face_glyph(face);
+    var gm: ft::FtGlyphMetrics = ft::FtGlyphSlot_metrics([bor]slot);
+    var w: int = (ft::FtGlyphMetrics_width([bor]gm) + 32) / 64;
+    var h: int = (ft::FtGlyphMetrics_height([bor]gm) + 32) / 64;
+    var adv: int = (ft::FtGlyphMetrics_horiAdvance([bor]gm) + 32) / 64;
+    return { w, h, adv };
+};
+
+pro[exp] measure_primary_metrics(face[bor]: ft::FtFace, px: int, is_scalable: bol): metrics::FontMetrics = {
+    apply_ft_pixel_size(face, px, is_scalable);
+    var upem_u: u16 = ft::FT_Face_units_per_EM(face);
+    var upem_i: int = .widen(upem_u);
+    var upem: int = .max(1, upem_i);
+    var sz: ft::FtSize = ft::FT_Face_size(face);
+    var sm: ft::FtSizeMetrics = ft::FtSize_metrics([bor]sz);
+    var asc: int = .max(1, (ft::FtSizeMetrics_ascender([bor]sm) + 32) / 64);
+    var desc: int = (ft::FtSizeMetrics_descender([bor]sm) - 32) / 64;
+    var lh_raw: int = (ft::FtSizeMetrics_height([bor]sm) + 32) / 64;
+    var lh: int = .max(asc - desc, lh_raw);
+    var m_box: vec[int] = probe_glyph_box(face, 77, false);
+    var h_box: vec[int] = probe_glyph_box(face, 72, false);
+    var x_box: vec[int] = probe_glyph_box(face, 120, false);
+    var[mut] adv: int = m_box[2];
+    if (adv <= 0) {
+        adv = (ft::FtSizeMetrics_max_advance([bor]sm) + 32) / 64;
+    };
+    if (adv <= 0) { adv = .max(1, (px * 6) / 10); };
+    var cap_h: int = h_box[1];
+    var x_h: int = x_box[1];
+    var ul_pos_s: i16 = ft::FT_Face_underline_position(face);
+    var ul_thk_s: i16 = ft::FT_Face_underline_thickness(face);
+    var ul_pos_u: int = .widen(ul_pos_s);
+    var ul_thk_u: int = .widen(ul_thk_s);
+    var ul_pos: int = (ul_pos_u * px) / upem;
+    var ul_thk: int = .max(1, (ul_thk_u * px + upem / 2) / upem);
+    var strike_pos: int = .max(1, (x_h * 55) / 100);
+    return {
+        px_size = px,
+        units_per_em = upem,
+        ascender = asc,
+        descender = desc,
+        line_height = .max(1, lh),
+        advance = .max(1, adv),
+        cap_height = cap_h,
+        x_height = x_h,
+        underline_pos = ul_pos,
+        underline_thickness = ul_thk,
+        strikeout_pos = strike_pos,
+        strikeout_thickness = ul_thk,
+    };
+};
+
+pro[exp] compute_slot_calibration(
+    face[bor]: ft::FtFace,
+    primary_px: int,
+    cm[bor]: metrics::CellMetrics,
+    calib_kind: int,
+    is_scalable: bol,
+    is_color: bol,
+): metrics::FaceCalibration = {
+    if (calib_kind == metrics::CALIB_PRIMARY) {
+        apply_ft_pixel_size(face, primary_px, is_scalable);
+        return metrics::identity(primary_px, cm);
+    };
+    apply_ft_pixel_size(face, primary_px, is_scalable);
+    var upem_u: u16 = ft::FT_Face_units_per_EM(face);
+    var upem_i: int = .widen(upem_u);
+    var upem: int = .max(1, upem_i);
+    var sz: ft::FtSize = ft::FT_Face_size(face);
+    var sm: ft::FtSizeMetrics = ft::FtSize_metrics([bor]sz);
+    var asc: int = .max(1, (ft::FtSizeMetrics_ascender([bor]sm) + 32) / 64);
+    var desc: int = (ft::FtSizeMetrics_descender([bor]sm) - 32) / 64;
+    var lh: int = .max(1, (ft::FtSizeMetrics_height([bor]sm) + 32) / 64);
+    var max_adv: int = (ft::FtSizeMetrics_max_advance([bor]sm) + 32) / 64;
+
+    var[mut] cap_h: int = 0;
+    var[mut] rep_w: int = 0;
+    var[mut] rep_adv: int = 0;
+    if (calib_kind == metrics::CALIB_NERD_ICON) {
+        var b1: vec[int] = probe_glyph_box(face, 61563, false);
+        var b2: vec[int] = probe_glyph_box(face, 59905, false);
+        rep_w = .max(b1[0], b2[0]);
+        rep_adv = .max(b1[2], b2[2]);
+        if (rep_adv <= 0) { rep_adv = max_adv; };
+        if (rep_w <= 0) { rep_w = rep_adv; };
+    } else if (calib_kind == metrics::CALIB_SYMBOL) {
+        var b1: vec[int] = probe_glyph_box(face, 10052, false);
+        var b2: vec[int] = probe_glyph_box(face, 10006, false);
+        var b3: vec[int] = probe_glyph_box(face, 8594, false);
+        rep_w = .max(b1[0], .max(b2[0], b3[0]));
+        rep_adv = .max(b1[2], .max(b2[2], b3[2]));
+        if (rep_w <= 0) { rep_w = primary_px; };
+        if (rep_adv <= 0) { rep_adv = rep_w; };
+    } else if (calib_kind == metrics::CALIB_CJK) {
+        var b1: vec[int] = probe_glyph_box(face, 20013, false);
+        rep_w = b1[0];
+        rep_adv = b1[2];
+        if (rep_adv <= 0) { rep_adv = primary_px; };
+    } else if (calib_kind == metrics::CALIB_EMOJI) {
+        rep_w = primary_px;
+        rep_adv = primary_px;
+    } else {
+        var hb: vec[int] = probe_glyph_box(face, 72, false);
+        var mb: vec[int] = probe_glyph_box(face, 77, false);
+        cap_h = hb[1];
+        rep_w = mb[0];
+        rep_adv = mb[2];
+    };
+
+    var probe: metrics::FallbackProbe = {
+        primary_px = primary_px,
+        units_per_em = upem,
+        ascender = asc,
+        descender = desc,
+        line_height = lh,
+        cap_height = cap_h,
+        rep_advance = rep_adv,
+        rep_width = rep_w,
+        is_scalable = is_scalable,
+        is_color = is_color,
+    };
+    var cal: metrics::FaceCalibration = metrics::calibrate_face(calib_kind, cm, [bor]probe);
+    apply_ft_pixel_size(face, cal.calibrated_px, is_scalable);
+    return cal;
+};

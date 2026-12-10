@@ -1,0 +1,32 @@
+// Headless pure-FOL unit test runner for buzz (runs with zero C dependencies).
+
+use std: pkg = {"std"};
+use unicode: loc = {"../src/unicode"};
+use spec: loc = {"../src/spec"};
+use metrics: loc = {"../src/metrics"};
+use constraint: loc = {"../src/constraint"};
+use sprites: loc = {"../src/sprites"};
+use cache: loc = {"../src/cache"};
+use layout: loc = {"../src/layout"};
+
+pro[] expect_ok(suite: str, label: str, ok: bol): int = {
+    if (ok) {
+        var _p: str = std::io::echo_str("ok   " + suite + ": " + label);
+        return 0;
+    };
+    var _p: str = std::io::echo_str("FAIL " + suite + ": " + label);
+    return 1;
+};
+
+pro[] main(): int = {
+    var[mut] bad: int = 0;
+    bad = bad + run_unicode();
+    bad = bad + run_spec();
+    bad = bad + run_metrics();
+    bad = bad + run_constraint();
+    bad = bad + run_sprites();
+    bad = bad + run_cache();
+    bad = bad + run_layout();
+    var _f: str = std::io::echo_str("failures: " + std::fmt::int_to_str(bad));
+    return bad;
+};

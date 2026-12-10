@@ -1,0 +1,30 @@
+// Pure-FOL unit tests for buzz::constraint rules and placement solver.
+
+pro[] run_constraint(): int = {
+    var[mut] bad: int = 0;
+
+    var cell1: constraint::CellBox = { cell_w = 10, cell_h = 18, baseline = 14, optical_mid_y = 9, span_cells = 1 };
+    var cell2: constraint::CellBox = { cell_w = 10, cell_h = 18, baseline = 14, optical_mid_y = 9, span_cells = 2 };
+
+    var ding_rule: constraint::ConstraintRule = constraint::rule_for(unicode::CAT_DINGBAT, false, false, 0);
+    var big_ding: constraint::GlyphBox = { w = 16, h = 16, bearing_x = 0, bearing_y = 14 };
+    var p_ding: constraint::PlacementPlan = constraint::solve_placement([bor]big_ding, [bor]cell1, [bor]ding_rule);
+    bad = bad + expect_ok("constraint", "dingbat shrunk to fit", p_ding.needs_scale and p_ding.target_w == 10 and p_ding.target_h == 10);
+    bad = bad + expect_ok("constraint", "dingbat zero clip", p_ding.dst_x >= 0 and p_ding.dst_x + p_ding.target_w <= 10 and p_ding.dst_y >= 0 and p_ding.dst_y + p_ding.target_h <= 18);
+    bad = bad + expect_ok("constraint", "dingbat optically centered", p_ding.dst_y == 4);
+
+    var txt_rule: constraint::ConstraintRule = constraint::rule_for(unicode::CAT_TEXT, true, false, 0);
+    var letter_a: constraint::GlyphBox = { w = 7, h = 9, bearing_x = 1, bearing_y = 9 };
+    var p_txt: constraint::PlacementPlan = constraint::solve_placement([bor]letter_a, [bor]cell1, [bor]txt_rule);
+    bad = bad + expect_ok("constraint", "primary text unscaled", not p_txt.needs_scale and p_txt.dst_x == 1 and p_txt.dst_y == 5);
+
+    var pua_wide: constraint::ConstraintRule = constraint::rule_for(unicode::CAT_NERD_PUA, false, false, 2);
+    bad = bad + expect_ok("constraint", "pua narrow_symbols=2 overflow", pua_wide.max_cells == 2 and pua_wide.allow_overflow);
+
+    var cjk_rule: constraint::ConstraintRule = constraint::rule_for(unicode::CAT_CJK, false, false, 0);
+    var cjk_box: constraint::GlyphBox = { w = 18, h = 16, bearing_x = 1, bearing_y = 14 };
+    var p_cjk: constraint::PlacementPlan = constraint::solve_placement([bor]cjk_box, [bor]cell2, [bor]cjk_rule);
+    bad = bad + expect_ok("constraint", "cjk 2-cell centered", p_cjk.out_w == 20 and p_cjk.dst_x == 1 and p_cjk.dst_y == 0);
+
+    return bad;
+};

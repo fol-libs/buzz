@@ -1,0 +1,156 @@
+// Command-line flag parser and dispatcher for the buzz diagnostic CLI.
+
+use std: pkg = {"std"};
+use unicode: loc = {"../unicode"};
+use spec: loc = {"../spec"};
+use cache: loc = {"../cache"};
+use layout: loc = {"../layout"};
+use fontdb: loc = {"../fontdb"};
+use shape: loc = {"../shape"};
+use raster: loc = {"../raster"};
+use grid: loc = {"../grid"};
+
+fun[] parse_flt_simple(s: str, fallback: flt): flt = {
+    var b: vec[u8] = .str_bytes(s);
+    var n: int = .len(b);
+    if (n == 0) { return fallback; };
+    var[mut] i: int = 0;
+    var[mut] int_part: int = 0;
+    var[mut] frac_part: int = 0;
+    var[mut] frac_div: flt = 1.0;
+    var[mut] in_frac: bol = false;
+    var[mut] saw_digit: bol = false;
+    while (i < n) {
+        var c: int = .widen(b[i]);
+        if (c == 46 and not in_frac) {
+            in_frac = true;
+        } else if (c >= 48 and c <= 57) {
+            saw_digit = true;
+            var d: int = c - 48;
+            if (in_frac) {
+                frac_part = frac_part * 10 + d;
+                frac_div = frac_div * 10.0;
+            } else {
+                int_part = int_part * 10 + d;
+            };
+        } else {
+            return fallback;
+        };
+        i = i + 1;
+    };
+    if (not saw_digit) { return fallback; };
+    return .int_to_flt(int_part) + .int_to_flt(frac_part) / frac_div;
+};
+
+pro[] print_help(): non = {
+    println("buzz - High-Precision Text, Shaping, Fallback & Font Engine for FOL");
+    println("");
+    println("Usage:");
+    println("  buzz list");
+    println("  buzz metrics --font <spec> [--size <pt>] [--dpi <dpi>]");
+    println("  buzz resolve --font <spec> [--size <pt>] [--symbol-map <line>] <text>");
+    println("  buzz shape   --font <spec> [--size <pt>] [--features <f>] [--axes <a>] [--ltr] <text>");
+    println("  buzz render  --font <spec> [--size <pt>] [--lcd] [--png <file>] <text>");
+    println("  buzz selftest");
+    println("");
+    println("Options:");
+    println("  --font <spec>        Font family or kitty-style spec (default: monospace)");
+    println("  --size <pt>          Point size (default: 13.0)");
+    println("  --dpi <dpi>          Display DPI (default: 96.0)");
+    println("  --features <spec>    OpenType features (+liga,-calt,PS:+ss01)");
+    println("  --axes <spec>        Variable axes (wght=700,wdth=100)");
+    println("  --symbol-map <line>  Kitty symbol_map override (repeatable)");
+    println("  --narrow <line>      Kitty narrow_symbols override (repeatable)");
+    println("  --lcd                Enable RGB subpixel LCD rasterization");
+    println("  --ltr                Force LTR direction during shaping");
+    println("  --png <path>         Write rendered RGBA PNG image");
+    println("  --help, -h           Show this help");
+    println("  --version, -V        Show version");
+    return;
+};
+
+pro[exp] run(): int = {
+    var argc: int = std::os::arg_count();
+    if (argc == 0) {
+        print_help();
+        return 0;
+    };
+
+    var cmd: str = std::os::arg(0);
+    if (cmd == "--help" or cmd == "-h" or cmd == "help") {
+        print_help();
+        return 0;
+    };
+    if (cmd == "--version" or cmd == "-V") {
+        println("buzz 0.1.0");
+        return 0;
+    };
+
+    var[mut] opts: CliOpts = {
+        font_spec = "monospace",
+        pt_size = 13.0,
+        dpi = 96.0,
+        features = "",
+        axes = "",
+        symbol_maps = {},
+        narrow_maps = {},
+        lcd_mode = false,
+        force_ltr = false,
+        png_path = "",
+        text = "",
+    };
+
+    var[mut] i: int = 1;
+    while (i < argc) {
+        var a: str = std::os::arg(i);
+        if ((a == "--font" or a == "-f") and i + 1 < argc) {
+            opts.font_spec = std::os::arg(i + 1);
+            i = i + 2;
+        } else if ((a == "--size" or a == "-s") and i + 1 < argc) {
+            opts.pt_size = parse_flt_simple(std::os::arg(i + 1), 13.0);
+            i = i + 2;
+        } else if (a == "--dpi" and i + 1 < argc) {
+            opts.dpi = parse_flt_simple(std::os::arg(i + 1), 96.0);
+            i = i + 2;
+        } else if (a == "--features" and i + 1 < argc) {
+            opts.features = std::os::arg(i + 1);
+            i = i + 2;
+        } else if (a == "--axes" and i + 1 < argc) {
+            opts.axes = std::os::arg(i + 1);
+            i = i + 2;
+        } else if (a == "--symbol-map" and i + 1 < argc) {
+            opts.symbol_maps.push(std::os::arg(i + 1));
+            i = i + 2;
+        } else if (a == "--narrow" and i + 1 < argc) {
+            opts.narrow_maps.push(std::os::arg(i + 1));
+            i = i + 2;
+        } else if (a == "--png" and i + 1 < argc) {
+            opts.png_path = std::os::arg(i + 1);
+            i = i + 2;
+        } else if (a == "--lcd") {
+            opts.lcd_mode = true;
+            i = i + 1;
+        } else if (a == "--ltr") {
+            opts.force_ltr = true;
+            i = i + 1;
+        } else {
+            if (.len(opts.text) > 0) {
+                opts.text = opts.text + " " + a;
+            } else {
+                opts.text = a;
+            };
+            i = i + 1;
+        };
+    };
+
+    if (cmd == "list") { return cmd_list([bor]opts); };
+    if (cmd == "metrics") { return cmd_metrics([bor]opts); };
+    if (cmd == "resolve") { return cmd_resolve([bor]opts); };
+    if (cmd == "shape") { return cmd_shape([bor]opts); };
+    if (cmd == "render") { return cmd_render([bor]opts); };
+    if (cmd == "selftest") { return cmd_selftest(); };
+
+    println("unknown command: " + cmd);
+    print_help();
+    return 1;
+};

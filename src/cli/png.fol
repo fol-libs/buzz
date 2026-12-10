@@ -1,0 +1,175 @@
+// Minimal pure-FOL RGBA PNG encoder (zlib stored blocks, IEEE CRC32, Adler32).
+
+fun[] byte_u8(v: int): u8 = {
+    return .narrow(.bit_and(v, 255)) || 0;
+};
+
+pro[] push_u16_le(out[mut, bor]: vec[u8], v: int): non = {
+    out.push(byte_u8(v));
+    out.push(byte_u8(.ushr(v, 8)));
+    return;
+};
+
+pro[] push_u32_be(out[mut, bor]: vec[u8], v: int): non = {
+    out.push(byte_u8(.ushr(v, 24)));
+    out.push(byte_u8(.ushr(v, 16)));
+    out.push(byte_u8(.ushr(v, 8)));
+    out.push(byte_u8(v));
+    return;
+};
+
+fun[] crc32_chunk(ctype[bor]: vec[u8], data[bor]: vec[u8]): int = {
+    var poly: int = 3988292384;
+    var[mut] crc: int = 4294967295;
+    var[mut] i: int = 0;
+    while (i < .len(ctype)) {
+        var b: int = .widen(ctype[i]);
+        crc = .bit_xor(crc, b);
+        var[mut] bit: int = 0;
+        while (bit < 8) {
+            if (.bit_and(crc, 1) != 0) {
+                crc = .bit_xor(.ushr(crc, 1), poly);
+            } else {
+                crc = .ushr(crc, 1);
+            };
+            bit = bit + 1;
+        };
+        i = i + 1;
+    };
+    i = 0;
+    while (i < .len(data)) {
+        var b: int = .widen(data[i]);
+        crc = .bit_xor(crc, b);
+        var[mut] bit: int = 0;
+        while (bit < 8) {
+            if (.bit_and(crc, 1) != 0) {
+                crc = .bit_xor(.ushr(crc, 1), poly);
+            } else {
+                crc = .ushr(crc, 1);
+            };
+            bit = bit + 1;
+        };
+        i = i + 1;
+    };
+    return .bit_xor(crc, 4294967295);
+};
+
+fun[] adler32(data[bor]: vec[u8]): int = {
+    var[mut] s1: int = 1;
+    var[mut] s2: int = 0;
+    var n: int = .len(data);
+    var[mut] i: int = 0;
+    while (i < n) {
+        var b: int = .widen(data[i]);
+        s1 = (s1 + b) % 65521;
+        s2 = (s2 + s1) % 65521;
+        i = i + 1;
+    };
+    return .bit_or(.shl(s2, 16), s1);
+};
+
+pro[] push_chunk(out[mut, bor]: vec[u8], c0: int, c1: int, c2: int, c3: int, data[bor]: vec[u8]): non = {
+    var ctype: vec[u8] = { byte_u8(c0), byte_u8(c1), byte_u8(c2), byte_u8(c3) };
+    push_u32_be(out, .len(data));
+    var[mut] i: int = 0;
+    while (i < 4) {
+        out.push(ctype[i]);
+        i = i + 1;
+    };
+    i = 0;
+    while (i < .len(data)) {
+        out.push(data[i]);
+        i = i + 1;
+    };
+    var crc: int = crc32_chunk([bor]ctype, data);
+    push_u32_be(out, crc);
+    return;
+};
+
+pro[exp] encode_rgba(w: int, h: int, rgba[bor]: vec[u8]): vec[u8] = {
+    var[mut] out: vec[u8] = {};
+    if (w <= 0 or h <= 0) { return out; };
+    var row_bytes: int = w * 4;
+    var raw_len: int = (row_bytes + 1) * h;
+    out.reserve(raw_len + 128);
+
+    // PNG 8-byte signature.
+    out.push(137);
+    out.push(80);
+    out.push(78);
+    out.push(71);
+    out.push(13);
+    out.push(10);
+    out.push(26);
+    out.push(10);
+
+    // IHDR chunk (8-bit RGBA, color type 6).
+    var[mut] ihdr: vec[u8] = {};
+    push_u32_be([mut, bor]ihdr, w);
+    push_u32_be([mut, bor]ihdr, h);
+    ihdr.push(8);
+    ihdr.push(6);
+    ihdr.push(0);
+    ihdr.push(0);
+    ihdr.push(0);
+    push_chunk([mut, bor]out, 73, 72, 68, 82, [bor]ihdr);
+
+    // Filtered scanlines (filter byte 0 = None).
+    var[mut] raw: vec[u8] = {};
+    raw.reserve(raw_len);
+    var src_len: int = .len(rgba);
+    var[mut] y: int = 0;
+    while (y < h) {
+        raw.push(0);
+        var base: int = y * row_bytes;
+        var[mut] x: int = 0;
+        while (x < row_bytes) {
+            if (base + x < src_len) {
+                raw.push(rgba[base + x]);
+            } else {
+                raw.push(0);
+            };
+            x = x + 1;
+        };
+        y = y + 1;
+    };
+
+    // Uncompressed zlib stream (stored blocks of <= 65535 bytes).
+    var[mut] zbuf: vec[u8] = {};
+    zbuf.reserve(raw_len + 64);
+    zbuf.push(120);
+    zbuf.push(1);
+    var[mut] off: int = 0;
+    while (off < raw_len) {
+        var[mut] blen: int = raw_len - off;
+        if (blen > 65535) { blen = 65535; };
+        var is_last: bol = (off + blen) >= raw_len;
+        if (is_last) { zbuf.push(1); } else { zbuf.push(0); };
+        push_u16_le([mut, bor]zbuf, blen);
+        push_u16_le([mut, bor]zbuf, .bit_xor(blen, 65535));
+        var[mut] bi: int = 0;
+        while (bi < blen) {
+            zbuf.push(raw[off + bi]);
+            bi = bi + 1;
+        };
+        off = off + blen;
+    };
+    push_u32_be([mut, bor]zbuf, adler32([bor]raw));
+    push_chunk([mut, bor]out, 73, 68, 65, 84, [bor]zbuf);
+
+    // IEND chunk.
+    var empty: vec[u8] = {};
+    push_chunk([mut, bor]out, 73, 69, 78, 68, [bor]empty);
+    return out;
+};
+
+pro[exp] write_png_file(path: str, w: int, h: int, rgba[bor]: vec[u8]): bol = {
+    var png_bytes: vec[u8] = encode_rgba(w, h, rgba);
+    if (.len(png_bytes) == 0) { return false; };
+    var fd: int = std::fs::open_write(path);
+    if (fd < 0) { return false; };
+    var expected: int = .len(png_bytes);
+    var written: int = std::fs::write_chunk(fd, png_bytes);
+    var _c: int = std::fs::close(fd);
+    return written == expected;
+};

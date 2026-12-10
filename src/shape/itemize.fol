@@ -1,0 +1,182 @@
+// Multi-font run itemization splitting codepoints into homogeneous HarfBuzz shaping runs.
+
+typ[exp] ItemizedRun: rec = {
+    start: int,
+    end: int,
+    face_id: int,
+    script: int,
+    is_rtl: bol,
+    style_bits: int,
+    is_sprite: bol,
+    is_pua: bol,
+    synthetic_bold: bol,
+    synthetic_italic: bol,
+};
+
+fun[exp] is_ligature_trigger(cp: int): bol = {
+    when(cp) {
+        is(33) { return true; }
+        is(35) { return true; }
+        is(36) { return true; }
+        is(37) { return true; }
+        is(38) { return true; }
+        is(42) { return true; }
+        is(43) { return true; }
+        is(45) { return true; }
+        is(46) { return true; }
+        is(47) { return true; }
+        is(58) { return true; }
+        is(59) { return true; }
+        is(60) { return true; }
+        is(61) { return true; }
+        is(62) { return true; }
+        is(63) { return true; }
+        is(64) { return true; }
+        is(91) { return true; }
+        is(92) { return true; }
+        is(93) { return true; }
+        is(94) { return true; }
+        is(95) { return true; }
+        is(124) { return true; }
+        is(126) { return true; }
+        * { return false; }
+    };
+};
+
+fun[exp] is_ascii_fast_run(cps[bor]: vec[int], start: int, end: int): bol = {
+    var[mut] i: int = start;
+    while (i < end) {
+        var cp: int = cps[i];
+        if (cp < 32 or cp > 126 or is_ligature_trigger(cp)) { return false; };
+        i = i + 1;
+    };
+    return end > start;
+};
+
+fun[] is_inheriting_mark(cp: int): bol = {
+    if (cp == 8205 or cp == 65038 or cp == 65039) { return true; };
+    if (cp >= 127995 and cp <= 127999) { return true; };
+    return unicode::detect_script(cp) == unicode::SCRIPT_INHERITED;
+};
+
+fun[] lookahead_vs_pref(cps[bor]: vec[int], idx: int, limit: int): int = {
+    if (idx + 1 >= limit) { return 0; };
+    var nxt: int = cps[idx + 1];
+    if (nxt == 65039) { return 1; };
+    if (nxt == 65038) { return 2; };
+    return 0;
+};
+
+pro[exp] itemize_line(
+    sys[mut, bor]: fontdb::FontSystem,
+    cps[bor]: vec[int],
+    styles[bor]: vec[int],
+    force_ltr: bol,
+): vec[ItemizedRun] = {
+    var[mut] out: vec[ItemizedRun] = {};
+    var n: int = .len(cps);
+    if (n == 0) { return out; };
+
+    var bidi_runs: vec[unicode::BidiRun] = unicode::resolve_runs(cps, force_ltr);
+    var n_br: int = .len(bidi_runs);
+    var[mut] bi: int = 0;
+    while (bi < n_br) {
+        var bstart: int = bidi_runs[bi].start;
+        var bend: int = bidi_runs[bi].end_ex;
+        var rtl: bol = bidi_runs[bi].dir == unicode::DIR_RTL;
+
+        var[mut] has_cur: bol = false;
+        var[mut] cur_start: int = bstart;
+        var[mut] cur_face: int = 0 - 1;
+        var[mut] cur_script: int = unicode::SCRIPT_COMMON;
+        var[mut] cur_style: int = 0;
+        var[mut] cur_sprite: bol = false;
+        var[mut] cur_pua: bol = false;
+        var[mut] cur_sb: bol = false;
+        var[mut] cur_si: bol = false;
+
+        var[mut] i: int = bstart;
+        while (i < bend) {
+            var cp: int = cps[i];
+            var[mut] sty: int = 0;
+            if (i < .len(styles)) { sty = styles[i]; };
+
+            if (has_cur and not cur_sprite and not cur_pua and is_inheriting_mark(cp)) {
+                i = i + 1;
+            } else {
+                var cat: int = unicode::classify_category(cp);
+                var sc_raw: int = unicode::detect_script(cp);
+                var vs_pref: int = lookahead_vs_pref(cps, i, bend);
+                var pref_color: bol = vs_pref == 1 or cat == unicode::CAT_EMOJI;
+                var force_mono: bol = vs_pref == 2;
+                var res: fontdb::ResolvedGlyph = fontdb::resolve_glyph(sys, cp, sty, pref_color, force_mono);
+                var is_spr: bol = res.is_sprite;
+                var is_pua: bol = cat == unicode::CAT_NERD_PUA;
+
+                var[mut] eff_sc: int = sc_raw;
+                if (eff_sc == unicode::SCRIPT_COMMON and has_cur and not cur_sprite and not cur_pua) {
+                    eff_sc = cur_script;
+                };
+
+                var[mut] same: bol = false;
+                if (has_cur and not is_pua and not cur_pua and is_spr == cur_sprite) {
+                    if (is_spr) {
+                        same = sty == cur_style;
+                    } else if (res.face_id == cur_face and sty == cur_style and res.synthetic_bold == cur_sb and res.synthetic_italic == cur_si) {
+                        if (sc_raw == unicode::SCRIPT_COMMON or cur_script == unicode::SCRIPT_COMMON or sc_raw == cur_script) {
+                            same = true;
+                        };
+                    };
+                };
+
+                if (same) {
+                    if (cur_script == unicode::SCRIPT_COMMON and sc_raw != unicode::SCRIPT_COMMON) {
+                        cur_script = sc_raw;
+                    };
+                } else {
+                    if (has_cur) {
+                        out.push({
+                            start = cur_start,
+                            end = i,
+                            face_id = cur_face,
+                            script = cur_script,
+                            is_rtl = rtl,
+                            style_bits = cur_style,
+                            is_sprite = cur_sprite,
+                            is_pua = cur_pua,
+                            synthetic_bold = cur_sb,
+                            synthetic_italic = cur_si,
+                        });
+                    };
+                    has_cur = true;
+                    cur_start = i;
+                    cur_face = res.face_id;
+                    cur_script = eff_sc;
+                    cur_style = sty;
+                    cur_sprite = is_spr;
+                    cur_pua = is_pua;
+                    cur_sb = res.synthetic_bold;
+                    cur_si = res.synthetic_italic;
+                };
+                i = i + 1;
+            };
+        };
+
+        if (has_cur) {
+            out.push({
+                start = cur_start,
+                end = bend,
+                face_id = cur_face,
+                script = cur_script,
+                is_rtl = rtl,
+                style_bits = cur_style,
+                is_sprite = cur_sprite,
+                is_pua = cur_pua,
+                synthetic_bold = cur_sb,
+                synthetic_italic = cur_si,
+            });
+        };
+        bi = bi + 1;
+    };
+    return out;
+};

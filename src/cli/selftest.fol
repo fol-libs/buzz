@@ -1,0 +1,229 @@
+// Live native self-test suite exercising FreeType2, HarfBuzz, Fontconfig, raster, grid, layout, and PNG.
+
+pro[] expect_ok(pass[mut, bor]: vec[int], cond: bol, label: str): non = {
+    if (cond) {
+        pass[0] = pass[0] + 1;
+    } else {
+        pass[1] = pass[1] + 1;
+        println("FAIL [native]: " + label);
+    };
+    return;
+};
+
+pro[] test_primary_and_metrics(c[mut, bor]: vec[int]): non = {
+    var[mut] sys: fontdb::FontSystem = fontdb::init("Goku", 13.0, 96.0) || on(err) {
+        println("FAIL [native]: init Goku failed: " + err);
+        c[1] = c[1] + 1;
+        return;
+    };
+    expect_ok(c, sys.primary_px == 17, "Goku 13pt@96dpi => 17px");
+    expect_ok(c, sys.cell.cell_w > 0 and sys.cell.cell_h > 0, "cell dimensions positive");
+    expect_ok(c, sys.cell.baseline > 0 and sys.cell.baseline <= sys.cell.cell_h, "baseline within cell height");
+    expect_ok(c, sys.caches.primary_ids[0] >= 0, "primary regular face loaded");
+
+    var fonts: vec[fontdb::InstalledFont] = fontdb::list_fonts([bor]sys);
+    expect_ok(c, .len(fonts) > 0, "list_fonts returns installed system fonts");
+
+    var r_a: fontdb::ResolvedGlyph = fontdb::resolve_glyph([mut, bor]sys, 97, 0, false, false);
+    expect_ok(c, r_a.found and r_a.tier == fontdb::TIER_PRIMARY_STYLED, "ASCII 'a' resolves to primary");
+
+    var dingbats: vec[int] = { 10052, 10029, 10041, 10010, 10140, 10006 };
+    var rcfg: raster::RasterConfig = raster::default_config();
+    var[mut] i: int = 0;
+    while (i < .len(dingbats)) {
+        var cp: int = dingbats[i];
+        var res: fontdb::ResolvedGlyph = fontdb::resolve_glyph([mut, bor]sys, cp, 0, false, false);
+        expect_ok(c, res.found, "dingbat resolves");
+        var rr: raster::RasterResult = raster::rasterize_cell_cp(
+            [mut, bor]sys, [bor]rcfg, res.face_id, res.glyph_id, cp, 1,
+            res.synthetic_bold, res.synthetic_italic, res.is_sprite,
+        );
+        expect_ok(c, rr.ok and rr.clipped_pixels == 0, "dingbat rasterizes with 0 clipped pixels");
+        expect_ok(c, rr.ink_w <= sys.cell.cell_w and rr.ink_h <= sys.cell.cell_h, "dingbat fits inside cell");
+        i = i + 1;
+    };
+
+    var sizes: vec[flt] = { 8.0, 10.0, 12.0, 13.0, 16.0, 20.0, 24.0, 36.0, 48.0, 72.0 };
+    i = 0;
+    while (i < .len(sizes)) {
+        fontdb::set_size([mut, bor]sys, sizes[i], 96.0);
+        var rs: fontdb::ResolvedGlyph = fontdb::resolve_glyph([mut, bor]sys, 10052, 0, false, false);
+        var rr: raster::RasterResult = raster::rasterize_cell_cp(
+            [mut, bor]sys, [bor]rcfg, rs.face_id, rs.glyph_id, 10052, 1,
+            rs.synthetic_bold, rs.synthetic_italic, rs.is_sprite,
+        );
+        expect_ok(c, rr.ok and rr.clipped_pixels == 0, "multi-size snowflake 0 clipped pixels");
+        i = i + 1;
+    };
+
+    fontdb::close([mov]sys);
+    return;
+};
+
+pro[] test_fallback_and_symbol_map(c[mut, bor]: vec[int]): non = {
+    var[mut] sys: fontdb::FontSystem = fontdb::init("IBM Plex Mono", 13.0, 96.0) || on(err) {
+        println("FAIL [native]: init IBM Plex Mono failed: " + err);
+        c[1] = c[1] + 1;
+        return;
+    };
+    var ok_sm: bol = fontdb::add_symbol_map([mut, bor]sys, "U+2744 DejaVu Sans");
+    expect_ok(c, ok_sm, "add_symbol_map succeeds");
+    var r_sm: fontdb::ResolvedGlyph = fontdb::resolve_glyph([mut, bor]sys, 10052, 0, false, false);
+    expect_ok(c, r_sm.found and r_sm.tier == fontdb::TIER_SYMMAP, "symbol_map override takes tier 1");
+
+    var r_box: fontdb::ResolvedGlyph = fontdb::resolve_glyph([mut, bor]sys, 9472, 0, false, false);
+    expect_ok(c, r_box.found and r_box.is_sprite and r_box.tier == fontdb::TIER_SPRITE, "box drawing resolves to sprite tier");
+
+    var rcfg: raster::RasterConfig = raster::default_config();
+    var rr_spr: raster::RasterResult = raster::rasterize_cell_cp(
+        [mut, bor]sys, [bor]rcfg, 0 - 1, 9472, 9472, 1, false, false, true,
+    );
+    expect_ok(c, rr_spr.ok and rr_spr.clipped_pixels == 0, "sprite rasterizes cleanly");
+
+    var[mut] lcd_cfg: raster::RasterConfig = raster::default_config();
+    lcd_cfg.lcd_mode = true;
+    var r_m: fontdb::ResolvedGlyph = fontdb::resolve_glyph([mut, bor]sys, 77, 0, false, false);
+    var rr_lcd: raster::RasterResult = raster::rasterize_cell_cp(
+        [mut, bor]sys, [bor]lcd_cfg, r_m.face_id, r_m.glyph_id, 77, 1, false, false, false,
+    );
+    expect_ok(c, rr_lcd.ok and rr_lcd.image.kind == cache::IMG_LCD_RGB, "LCD mode emits IMG_LCD_RGB");
+    expect_ok(c, .len(rr_lcd.image.bytes) == rr_lcd.image.w * rr_lcd.image.h * 3, "LCD buffer is w*h*3");
+
+    var sz_spec: raster::SizedTextSpec = raster::default_sized(2);
+    var rr_sz: raster::RasterResult = raster::rasterize_sized_mono(
+        [mut, bor]sys, r_m.face_id, r_m.glyph_id, 77, [bor]sz_spec,
+    );
+    expect_ok(c, rr_sz.ok and rr_sz.image.w == sys.cell.cell_w * 2 and rr_sz.image.h == sys.cell.cell_h * 2, "OSC 66 scale=2 box is 2x cell");
+
+    fontdb::close([mov]sys);
+    return;
+};
+
+pro[] test_shaping_and_bidi(c[mut, bor]: vec[int]): non = {
+    var[mut] sys: fontdb::FontSystem = fontdb::init("DejaVu Sans Mono", 13.0, 96.0) || on(err) {
+        println("FAIL [native]: init DejaVu Sans Mono failed: " + err);
+        c[1] = c[1] + 1;
+        return;
+    };
+    var[mut] sh: shape::Shaper = shape::new_shaper();
+    var feats: vec[spec::FeatureTag] = spec::parse_features("+liga,-calt");
+    shape::set_features([mut, bor]sh, feats);
+
+    var runs_lat: vec[shape::ShapedRun] = shape::shape_line([mut, bor]sh, [mut, bor]sys, "fn -> a !== b", 0, false);
+    expect_ok(c, .len(runs_lat) >= 1, "Latin line produces shaped run");
+    expect_ok(c, .len(runs_lat[0].glyphs) > 0, "Latin run produces shaped glyphs");
+
+    var runs_ar: vec[shape::ShapedRun] = shape::shape_line([mut, bor]sh, [mut, bor]sys, "مرحبا", 0, false);
+    expect_ok(c, .len(runs_ar) >= 1, "Arabic line produces shaped run");
+    expect_ok(c, runs_ar[0].is_rtl, "Arabic run is RTL");
+    expect_ok(c, .len(runs_ar[0].glyphs) > 0, "Arabic run produces shaped glyphs");
+
+    var runs_comb: vec[shape::ShapedRun] = shape::shape_line([mut, bor]sh, [mut, bor]sys, "e\u{0301}", 0, false);
+    expect_ok(c, .len(runs_comb) == 1, "combining mark stays in base run");
+
+    shape::close([mov]sh);
+    fontdb::close([mov]sys);
+    return;
+};
+
+pro[] test_grid_fast_path_and_cache(c[mut, bor]: vec[int]): non = {
+    var[mut] sys: fontdb::FontSystem = fontdb::init("DejaVu Sans Mono", 13.0, 96.0) || on(err) {
+        c[1] = c[1] + 1;
+        return;
+    };
+    var[mut] sh: shape::Shaper = shape::new_shaper();
+    var[mut] gcache: cache::GlyphCache = cache::new_cache(2048, 1024);
+    var rcfg: raster::RasterConfig = raster::default_config();
+
+    var row1: grid::GridRowOut = grid::shape_text_row(
+        [mut, bor]sys, [mut, bor]sh, [mut, bor]gcache, [bor]rcfg,
+        "Hello world 12345 from buzz terminal grid", 0, true,
+    );
+    expect_ok(c, row1.hb_calls == 0, "plain ASCII row makes 0 HarfBuzz calls");
+    expect_ok(c, row1.fast_path_cells > 20, "plain ASCII row uses fast path");
+    expect_ok(c, .len(row1.slots) > 20, "plain ASCII row emits glyph slots");
+
+    var row2: grid::GridRowOut = grid::shape_text_row(
+        [mut, bor]sys, [mut, bor]sh, [mut, bor]gcache, [bor]rcfg,
+        "Hello world 12345 from buzz terminal grid", 0, true,
+    );
+    expect_ok(c, row2.cache_misses == 0 and row2.cache_hits == .len(row2.slots), "warm row hits cache 100%");
+
+    var line80: str = "abcdefghij0123456789abcdefghij0123456789abcdefghij0123456789abcdefghij0123456789";
+    var _warm: grid::GridRowOut = grid::shape_text_row([mut, bor]sys, [mut, bor]sh, [mut, bor]gcache, [bor]rcfg, line80, 0, true);
+    var t0: int = std::time::mono_ns();
+    var[mut] iter: int = 0;
+    while (iter < 100) {
+        var _r: grid::GridRowOut = grid::shape_text_row([mut, bor]sys, [mut, bor]sh, [mut, bor]gcache, [bor]rcfg, line80, 0, true);
+        iter = iter + 1;
+    };
+    var elapsed_us: int = (std::time::mono_ns() - t0) / 1000;
+    println("warm 100x80 ASCII grid throughput: " + .int_to_str(elapsed_us / 100) + " us/row");
+    expect_ok(c, elapsed_us >= 0, "warm 100x80 benchmark completed");
+
+    var row_mix: grid::GridRowOut = grid::shape_text_row(
+        [mut, bor]sys, [mut, bor]sh, [mut, bor]gcache, [bor]rcfg,
+        "a -> b ─█ ❄", 0, true,
+    );
+    expect_ok(c, row_mix.hb_calls >= 1, "ligature trigger invokes HarfBuzz");
+    expect_ok(c, .len(row_mix.slots) >= 5, "mixed row emits all glyph & sprite slots");
+
+    var _ok_n: bol = fontdb::add_narrow_symbol([mut, bor]sys, "U+2744 2");
+    var row_n: grid::GridRowOut = grid::shape_text_row(
+        [mut, bor]sys, [mut, bor]sh, [mut, bor]gcache, [bor]rcfg,
+        "❄ x", 0, true,
+    );
+    expect_ok(c, .len(row_n.slots) >= 2 and row_n.slots[0].span == 2, "narrow_symbols=2 overflows into trailing blank");
+
+    shape::close([mov]sh);
+    fontdb::close([mov]sys);
+    return;
+};
+
+pro[] test_native_layout_and_png(c[mut, bor]: vec[int]): non = {
+    var[mut] sys: fontdb::FontSystem = fontdb::init("DejaVu Sans", 14.0, 96.0) || on(err) {
+        c[1] = c[1] + 1;
+        return;
+    };
+    var[mut] sh: shape::Shaper = shape::new_shaper();
+
+    var lh: flt = .int_to_flt(sys.cell.cell_h);
+    var[mut] buf: layout::TextBuffer = layout::new_buffer(14.0, lh);
+    layout::set_size([mut, bor]buf, 140.0, 200.0);
+    var attrs: layout::Attrs = layout::default_attrs();
+    layout::set_text([mut, bor]buf, "The quick brown fox jumps over the lazy dog", attrs);
+
+    var lines: vec[layout::LayoutLine] = grid::layout_text_buffer([mut, bor]sys, [mut, bor]sh, [bor]buf);
+    expect_ok(c, .len(lines) >= 2, "native shaped TextBuffer wraps into multiple lines");
+    var cur: layout::Cursor = layout::hit_test([bor]lines, lh, 20.0, 4.0);
+    expect_ok(c, cur.line == 0 and cur.byte_index >= 0, "hit_test maps pixel coords back to byte_index");
+
+    var px: vec[u8] = { 255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255 };
+    var png_bytes: vec[u8] = encode_rgba(2, 2, [bor]px);
+    var pn: int = .len(png_bytes);
+    expect_ok(c, pn > 50, "PNG encoder produces non-trivial byte stream");
+    expect_ok(c, png_bytes[0] == 137 and png_bytes[1] == 80 and png_bytes[2] == 78 and png_bytes[3] == 71, "PNG magic header valid");
+
+    shape::close([mov]sh);
+    fontdb::close([mov]sys);
+    return;
+};
+
+pro[exp] cmd_selftest(): int = {
+    var[mut] counts: vec[int] = { 0, 0 };
+    test_primary_and_metrics([mut, bor]counts);
+    test_fallback_and_symbol_map([mut, bor]counts);
+    test_shaping_and_bidi([mut, bor]counts);
+    test_grid_fast_path_and_cache([mut, bor]counts);
+    test_native_layout_and_png([mut, bor]counts);
+
+    println(
+        "buzz native tests: "
+        + .int_to_str(counts[0])
+        + " passed, "
+        + .int_to_str(counts[1])
+        + " failed",
+    );
+    if (counts[1] > 0) { return 1; };
+    return 0;
+};

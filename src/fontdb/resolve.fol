@@ -1,0 +1,246 @@
+// Deterministic 8-tier script- and category-aware fallback resolver with negative missing-cp cache.
+
+con[exp] TIER_NONE: int = 0;
+con[exp] TIER_SYMMAP: int = 1;
+con[exp] TIER_PRIMARY_STYLED: int = 2;
+con[exp] TIER_PRIMARY_BASE: int = 3;
+con[exp] TIER_EMOJI: int = 4;
+con[exp] TIER_NERD_PUA: int = 5;
+con[exp] TIER_MONO_SYM: int = 6;
+con[exp] TIER_SCRIPT_CACHE: int = 7;
+con[exp] TIER_FC_GENERAL: int = 8;
+con[exp] TIER_SPRITE: int = 9;
+
+typ[exp] ResolvedGlyph: rec = {
+    found: bol,
+    face_id: int,
+    glyph_id: int,
+    tier: int,
+    synthetic_bold: bol,
+    synthetic_italic: bol,
+    is_sprite: bol,
+};
+
+fun[exp] tier_name(tier: int): str = {
+    when(tier) {
+        is(TIER_SYMMAP) { return "symbol_map"; }
+        is(TIER_PRIMARY_STYLED) { return "primary_styled"; }
+        is(TIER_PRIMARY_BASE) { return "primary_base"; }
+        is(TIER_EMOJI) { return "color_emoji"; }
+        is(TIER_NERD_PUA) { return "auto_nerd_pua"; }
+        is(TIER_MONO_SYM) { return "mono_symbol"; }
+        is(TIER_SCRIPT_CACHE) { return "script_cache"; }
+        is(TIER_FC_GENERAL) { return "fc_general"; }
+        is(TIER_SPRITE) { return "sprite"; }
+        * { return "missing"; }
+    };
+};
+
+fun[] is_missing(c[bor]: ResolverCaches, cp: int): bol = {
+    var n: int = .len(c.missing_cps);
+    var[mut] i: int = 0;
+    while (i < n) {
+        if (c.missing_cps[i] == cp) { return true; };
+        i = i + 1;
+    };
+    return false;
+};
+
+fun[] calib_kind_for(cat: int, sc: int): int = {
+    if (cat == unicode::CAT_NERD_PUA) { return metrics::CALIB_NERD_ICON; };
+    if (cat == unicode::CAT_EMOJI) { return metrics::CALIB_EMOJI; };
+    if (cat == unicode::CAT_CJK or unicode::is_cjk_script(sc)) { return metrics::CALIB_CJK; };
+    if (cat == unicode::CAT_DINGBAT or cat == unicode::CAT_MATH_ARROW or cat == unicode::CAT_GEOMETRIC) {
+        return metrics::CALIB_SYMBOL;
+    };
+    return metrics::CALIB_TEXT;
+};
+
+fun[] style_weight(style_bits: int): int = {
+    if (.bit_and(style_bits, 1) != 0) { return 700; };
+    return 400;
+};
+
+fun[] style_slant(style_bits: int): int = {
+    if (.bit_and(style_bits, 2) != 0) { return 1; };
+    return 0;
+};
+
+pro[exp] resolve_cp(
+    sys[mut, bor]: FontSystem,
+    cp: int,
+    style_bits: int,
+    prefer_color: bol,
+    force_mono: bol,
+): ResolvedGlyph = {
+    var cat: int = unicode::classify_category(cp);
+    var sc: int = unicode::detect_script(cp);
+    var sbits: int = .bit_and(style_bits, 3);
+    var want_bold: bol = .bit_and(sbits, 1) != 0;
+    var want_italic: bol = .bit_and(sbits, 2) != 0;
+    var ck: int = calib_kind_for(cat, sc);
+
+    if (cat == unicode::CAT_SPRITE) {
+        return {
+            found = true,
+            face_id = 0 - 1,
+            glyph_id = cp,
+            tier = TIER_SPRITE,
+            synthetic_bold = false,
+            synthetic_italic = false,
+            is_sprite = true,
+        };
+    };
+
+    // Tier 1: Explicit user symbol_map always wins.
+    var sm_opt: opt[str] = spec::lookup_symbol_map([bor]sys.sym_map, cp);
+    when(sm_opt) {
+        on(fam) {
+            var m: FontMatch = match_for_cp([bor]sys.fc_cfg, fam, cp, style_weight(sbits), style_slant(sbits), false, false);
+            if (m.ok) {
+                var fid: int = open_face(sys, [bor]m, false, ck);
+                var gid: int = .widen(face_has_cp([mut, bor]sys.ft_faces, fid, cp));
+                if (fid >= 0 and gid != 0) {
+                    return { found = true, face_id = fid, glyph_id = gid, tier = TIER_SYMMAP, synthetic_bold = false, synthetic_italic = false, is_sprite = false };
+                };
+            };
+        }
+        * { }
+    };
+
+    // Tier 2: Primary styled face (never shadowed by auto fallback).
+    var want_emoji_color: bol = (prefer_color or cat == unicode::CAT_EMOJI) and not force_mono;
+    if (not want_emoji_color) {
+        var styled_id: int = sys.caches.primary_ids[sbits];
+        if (styled_id >= 0) {
+            var gid: int = .widen(face_has_cp([mut, bor]sys.ft_faces, styled_id, cp));
+            if (gid != 0) {
+                var sb: bol = want_bold and sys.table.metas[styled_id].weight < 600;
+                var si: bol = want_italic and not sys.table.metas[styled_id].italic;
+                return { found = true, face_id = styled_id, glyph_id = gid, tier = TIER_PRIMARY_STYLED, synthetic_bold = sb, synthetic_italic = si, is_sprite = false };
+            };
+        };
+
+        // Tier 3: Primary base face (slot 0) with synthetic bold/italic if styled variant lacked cp.
+        var base_id: int = sys.caches.primary_ids[0];
+        if (base_id >= 0 and base_id != styled_id) {
+            var gid: int = .widen(face_has_cp([mut, bor]sys.ft_faces, base_id, cp));
+            if (gid != 0) {
+                return { found = true, face_id = base_id, glyph_id = gid, tier = TIER_PRIMARY_BASE, synthetic_bold = want_bold, synthetic_italic = want_italic, is_sprite = false };
+            };
+        };
+    };
+
+    // Negative lookup cache check before any Fontconfig query.
+    if (is_missing([bor]sys.caches, cp)) {
+        return { found = false, face_id = 0 - 1, glyph_id = 0, tier = TIER_NONE, synthetic_bold = false, synthetic_italic = false, is_sprite = false };
+    };
+
+    // Tier 4: Color emoji tier.
+    if (want_emoji_color) {
+        if (not sys.caches.emoji_probed) {
+            sys.caches.emoji_probed = true;
+            var em: FontMatch = match_for_cp([bor]sys.fc_cfg, "emoji", cp, 400, 0, true, false);
+            if (em.ok) {
+                sys.caches.emoji_face_id = open_face(sys, [bor]em, false, metrics::CALIB_EMOJI);
+            };
+        };
+        if (sys.caches.emoji_face_id >= 0) {
+            var efid: int = sys.caches.emoji_face_id;
+            var gid: int = .widen(face_has_cp([mut, bor]sys.ft_faces, efid, cp));
+            if (gid != 0) {
+                return { found = true, face_id = efid, glyph_id = gid, tier = TIER_EMOJI, synthetic_bold = false, synthetic_italic = false, is_sprite = false };
+            };
+        };
+    };
+
+    // Tier 5: Auto-discovered Nerd Font tier for PUA icons.
+    if (cat == unicode::CAT_NERD_PUA) {
+        if (not sys.caches.nerd_probed) {
+            sys.caches.nerd_probed = true;
+            var[mut] nm: FontMatch = match_family_exact([bor]sys.fc_cfg, "Symbols Nerd Font Mono", 400, 0);
+            if (not nm.ok) {
+                nm = match_family_exact([bor]sys.fc_cfg, "Symbols Nerd Font", 400, 0);
+            };
+            if (nm.ok) {
+                sys.caches.nerd_face_id = open_face(sys, [bor]nm, false, metrics::CALIB_NERD_ICON);
+            };
+        };
+        if (sys.caches.nerd_face_id >= 0) {
+            var nfid: int = sys.caches.nerd_face_id;
+            var gid: int = .widen(face_has_cp([mut, bor]sys.ft_faces, nfid, cp));
+            if (gid != 0) {
+                return { found = true, face_id = nfid, glyph_id = gid, tier = TIER_NERD_PUA, synthetic_bold = false, synthetic_italic = false, is_sprite = false };
+            };
+        };
+    };
+
+    // Tier 6: Monospace symbol/math tier.
+    if (cat == unicode::CAT_MATH_ARROW or cat == unicode::CAT_DINGBAT or cat == unicode::CAT_GEOMETRIC) {
+        if (not sys.caches.mono_sym_probed) {
+            sys.caches.mono_sym_probed = true;
+            var cands: vec[str] = { "DejaVu Sans Mono", "Noto Sans Symbols 2", "FreeMono" };
+            var[mut] ci: int = 0;
+            while (ci < .len(cands)) {
+                var mm: FontMatch = match_family_exact([bor]sys.fc_cfg, [cln]cands[ci], 400, 0);
+                if (mm.ok) {
+                    var fid: int = open_face(sys, [bor]mm, false, metrics::CALIB_SYMBOL);
+                    if (fid >= 0) { sys.caches.mono_sym_ids.push(fid); };
+                };
+                ci = ci + 1;
+            };
+        };
+        var[mut] mi: int = 0;
+        var mn: int = .len(sys.caches.mono_sym_ids);
+        while (mi < mn) {
+            var fid: int = sys.caches.mono_sym_ids[mi];
+            var gid: int = .widen(face_has_cp([bor]sys.ft_faces, fid, cp));
+            if (gid != 0) {
+                return { found = true, face_id = fid, glyph_id = gid, tier = TIER_MONO_SYM, synthetic_bold = want_bold, synthetic_italic = want_italic, is_sprite = false };
+            };
+            mi = mi + 1;
+        };
+    };
+
+    // Tier 7: Script-keyed fallback cache preserving real bold/italic.
+    var sc_idx: int = sc * 4 + sbits;
+    if (sc_idx >= 0 and sc_idx < .len(sys.caches.script_cache)) {
+        var cached_fid: int = sys.caches.script_cache[sc_idx];
+        if (cached_fid >= 0) {
+            var gid: int = .widen(face_has_cp([mut, bor]sys.ft_faces, cached_fid, cp));
+            if (gid != 0) {
+                return { found = true, face_id = cached_fid, glyph_id = gid, tier = TIER_SCRIPT_CACHE, synthetic_bold = false, synthetic_italic = false, is_sprite = false };
+            };
+        };
+    };
+
+    // Tier 8: General Fontconfig query with real weight/slant matching.
+    var want_mono: bol = cat == unicode::CAT_MATH_ARROW or cat == unicode::CAT_GEOMETRIC;
+    var gm: FontMatch = match_for_cp([bor]sys.fc_cfg, "", cp, style_weight(sbits), style_slant(sbits), want_emoji_color, want_mono);
+    if (gm.ok) {
+        var fid: int = open_face(sys, [bor]gm, false, ck);
+        if (fid >= 0) {
+            var gid: int = .widen(face_has_cp([bor]sys.ft_faces, fid, cp));
+            if (gid != 0) {
+                if (sc_idx >= 0 and sc_idx < .len(sys.caches.script_cache) and sys.caches.script_cache[sc_idx] < 0) {
+                    sys.caches.script_cache[sc_idx] = fid;
+                };
+                var sb: bol = want_bold and sys.table.metas[fid].weight < 600;
+                var si: bol = want_italic and not sys.table.metas[fid].italic;
+                return { found = true, face_id = fid, glyph_id = gid, tier = TIER_FC_GENERAL, synthetic_bold = sb, synthetic_italic = si, is_sprite = false };
+            };
+        };
+    };
+
+    // Fallback check on primary base if emoji tier missed.
+    if (want_emoji_color and sys.caches.primary_ids[0] >= 0) {
+        var base_id: int = sys.caches.primary_ids[0];
+        var gid: int = .widen(face_has_cp([bor]sys.ft_faces, base_id, cp));
+        if (gid != 0) {
+            return { found = true, face_id = base_id, glyph_id = gid, tier = TIER_PRIMARY_BASE, synthetic_bold = false, synthetic_italic = false, is_sprite = false };
+        };
+    };
+
+    sys.caches.missing_cps.push(cp);
+    return { found = false, face_id = 0 - 1, glyph_id = 0, tier = TIER_NONE, synthetic_bold = false, synthetic_italic = false, is_sprite = false };
+};

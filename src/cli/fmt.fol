@@ -1,0 +1,116 @@
+// Shared CLI options, formatting helpers, and map application.
+
+typ[exp] CliOpts: rec = {
+    font_spec: str,
+    pt_size: flt,
+    dpi: flt,
+    features: str,
+    axes: str,
+    symbol_maps: vec[str],
+    narrow_maps: vec[str],
+    lcd_mode: bol,
+    force_ltr: bol,
+    png_path: str,
+    text: str,
+};
+
+pro[exp] println(s: str): non = {
+    var _p: str = std::io::echo_str(s);
+    return;
+};
+
+fun[exp] fmt_flt(v: flt, dp: int): str = {
+    var[mut] neg: str = "";
+    var[mut] x: flt = v;
+    if (x < 0.0) {
+        neg = "-";
+        x = 0.0 - x;
+    };
+    var[mut] scale: int = 1;
+    var[mut] k: int = 0;
+    while (k < dp) {
+        scale = scale * 10;
+        k = k + 1;
+    };
+    var scaled: int = .flt_to_int(x * .int_to_flt(scale) + 0.5);
+    var ip: int = scaled / scale;
+    var fp: int = scaled % scale;
+    if (dp <= 0) { return neg + .int_to_str(ip); };
+    var[mut] fs: str = .int_to_str(fp);
+    while (.len(fs) < dp) {
+        fs = "0" + fs;
+    };
+    return neg + .int_to_str(ip) + "." + fs;
+};
+
+fun[] hex_digit(n: int): str = {
+    var d: int = .bit_and(n, 15);
+    when(d) {
+        is(0) { return "0"; }
+        is(1) { return "1"; }
+        is(2) { return "2"; }
+        is(3) { return "3"; }
+        is(4) { return "4"; }
+        is(5) { return "5"; }
+        is(6) { return "6"; }
+        is(7) { return "7"; }
+        is(8) { return "8"; }
+        is(9) { return "9"; }
+        is(10) { return "A"; }
+        is(11) { return "B"; }
+        is(12) { return "C"; }
+        is(13) { return "D"; }
+        is(14) { return "E"; }
+        * { return "F"; }
+    };
+};
+
+fun[exp] fmt_cp(cp: int): str = {
+    var[mut] digits: vec[str] = {};
+    var[mut] v: int = cp;
+    if (v == 0) { digits.push("0"); };
+    while (v > 0) {
+        digits.push(hex_digit(v));
+        v = .ushr(v, 4);
+    };
+    while (.len(digits) < 4) {
+        digits.push("0");
+    };
+    var[mut] out: str = "U+";
+    var[mut] i: int = .len(digits) - 1;
+    while (i >= 0) {
+        out = out + digits[i];
+        i = i - 1;
+    };
+    return out;
+};
+
+fun[exp] shade_char(alpha: int): str = {
+    if (alpha < 24) { return " "; };
+    if (alpha < 85) { return "."; };
+    if (alpha < 150) { return "+"; };
+    if (alpha < 215) { return "#"; };
+    return "@";
+};
+
+fun[exp] to_u8(v: int): u8 = {
+    var[mut] c: int = v;
+    if (c < 0) { c = 0; };
+    if (c > 255) { c = 255; };
+    var out: u8 = .narrow(c) || 0;
+    return out;
+};
+
+pro[exp] apply_maps(sys[mut, bor]: fontdb::FontSystem, opts[bor]: CliOpts): non = {
+    var[mut] i: int = 0;
+    while (i < .len(opts.symbol_maps)) {
+        var _ok: bol = fontdb::add_symbol_map(sys, [cln]opts.symbol_maps[i]);
+        i = i + 1;
+    };
+    i = 0;
+    while (i < .len(opts.narrow_maps)) {
+        var _ok: bol = fontdb::add_narrow_symbol(sys, [cln]opts.narrow_maps[i]);
+        i = i + 1;
+    };
+    return;
+};

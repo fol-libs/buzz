@@ -1,0 +1,261 @@
+// Single-pass terminal row shaper with O(1) ASCII fast-path, ligatures, sprites, and narrow-symbol overflow.
+
+typ[exp] GridCellIn: rec = {
+    cp: int,
+    style_bits: int,
+    width: int,
+    is_continuation: bol,
+};
+
+typ[exp] CellGlyphSlot: rec = {
+    col: int,
+    span: int,
+    face_id: int,
+    glyph_id: int,
+    cache_id: int,
+    is_color: bol,
+    is_sprite: bol,
+    x_offset: int,
+    y_offset: int,
+    atlas_x: int,
+    atlas_y: int,
+    w: int,
+    h: int,
+};
+
+typ[exp] GridRowOut: rec = {
+    slots: vec[CellGlyphSlot],
+    hb_calls: int,
+    fast_path_cells: int,
+    cache_hits: int,
+    cache_misses: int,
+};
+
+fun[] is_blank_cell(cells[bor]: vec[GridCellIn], idx: int): bol = {
+    if (idx < 0 or idx >= .len(cells)) { return false; };
+    if (cells[idx].is_continuation) { return false; };
+    var cp: int = cells[idx].cp;
+    return cp == 0 or cp == 32;
+};
+
+fun[] can_fast_ascii(cp: int, ligatures: bol): bol = {
+    if (cp < 32 or cp > 126) { return false; };
+    if (ligatures and shape::is_ligature_trigger(cp)) { return false; };
+    return true;
+};
+
+pro[] ensure_cached_glyph(
+    sys[mut, bor]: fontdb::FontSystem,
+    gcache[mut, bor]: cache::GlyphCache,
+    rcfg[bor]: raster::RasterConfig,
+    face_id: int,
+    glyph_id: int,
+    cp: int,
+    style_bits: int,
+    span: int,
+    sb: bol,
+    si: bol,
+    is_sprite: bol,
+    hits[mut, bor]: vec[int],
+): int = {
+    var[mut] px_key: int = sys.primary_px;
+    if (not is_sprite and face_id >= 0 and face_id < .len(sys.table.metas)) {
+        px_key = sys.table.metas[face_id].calib.calibrated_px;
+    };
+    var key: cache::GlyphKey = {
+        face_id = face_id,
+        glyph_id = glyph_id,
+        style = style_bits,
+        px_size = px_key,
+        width_cells = .max(1, span),
+        subpixel_x = 0,
+    };
+    var existing: opt[int] = cache::lookup(gcache, [bor]key);
+    when(existing) {
+        on(idx) {
+            hits[0] = hits[0] + 1;
+            return idx;
+        }
+        * { }
+    };
+    hits[1] = hits[1] + 1;
+    var rr: raster::RasterResult = raster::rasterize_cell_cp(sys, rcfg, face_id, glyph_id, cp, span, sb, si, is_sprite);
+    return cache::insert(gcache, [bor]key, [bor]rr.image);
+};
+
+pro[exp] shape_row(
+    sys[mut, bor]: fontdb::FontSystem,
+    sh[mut, bor]: shape::Shaper,
+    gcache[mut, bor]: cache::GlyphCache,
+    rcfg[bor]: raster::RasterConfig,
+    cells[bor]: vec[GridCellIn],
+    ligatures: bol,
+): GridRowOut = {
+    var[mut] out_slots: vec[CellGlyphSlot] = {};
+    var n: int = .len(cells);
+    out_slots.reserve(n);
+    var[mut] hb_calls: int = 0;
+    var[mut] fast_cells: int = 0;
+    var[mut] counters: vec[int] = { 0, 0 };
+
+    var[mut] col: int = 0;
+    while (col < n) {
+        if (cells[col].is_continuation or cells[col].cp == 0) {
+            col = col + 1;
+        } else if (cells[col].cp == 32) {
+            col = col + 1;
+        } else if (cells[col].width <= 1 and can_fast_ascii(cells[col].cp, ligatures)) {
+            // O(1) ASCII fast-path: zero HarfBuzz calls.
+            var cp: int = cells[col].cp;
+            var sty: int = .bit_and(cells[col].style_bits, 3);
+            var res: fontdb::ResolvedGlyph = fontdb::resolve_glyph(sys, cp, sty, false, false);
+            if (res.found) {
+                var cid: int = ensure_cached_glyph(
+                    sys, gcache, rcfg, res.face_id, res.glyph_id, cp, sty, 1,
+                    res.synthetic_bold, res.synthetic_italic, res.is_sprite, [mut, bor]counters,
+                );
+                if (cid >= 0) {
+                    var cg_w: int = gcache.entries[cid].w;
+                    var cg_h: int = gcache.entries[cid].h;
+                    var ax: int = gcache.entries[cid].atlas_x;
+                    var ay: int = gcache.entries[cid].atlas_y;
+                    var is_col: bol = gcache.entries[cid].kind == cache::IMG_COLOR_RGBA;
+                    out_slots.push({
+                        col = col,
+                        span = 1,
+                        face_id = res.face_id,
+                        glyph_id = res.glyph_id,
+                        cache_id = cid,
+                        is_color = is_col,
+                        is_sprite = res.is_sprite,
+                        x_offset = 0,
+                        y_offset = 0,
+                        atlas_x = ax,
+                        atlas_y = ay,
+                        w = cg_w,
+                        h = cg_h,
+                    });
+                };
+            };
+            fast_cells = fast_cells + 1;
+            col = col + 1;
+        } else {
+            // Collect maximal non-fast run of active cells for HarfBuzz / sprite / wide shaping.
+            var run_start: int = col;
+            var[mut] run_cps: vec[int] = {};
+            var[mut] run_styles: vec[int] = {};
+            var[mut] run_cols: vec[int] = {};
+            var[mut] run_widths: vec[int] = {};
+
+            var[mut] keep: bol = true;
+            while (col < n and keep) {
+                if (cells[col].is_continuation) {
+                    col = col + 1;
+                } else if (cells[col].cp == 0 or cells[col].cp == 32) {
+                    keep = false;
+                } else if (col > run_start and cells[col].width <= 1 and can_fast_ascii(cells[col].cp, ligatures)) {
+                    keep = false;
+                } else {
+                    run_cps.push(cells[col].cp);
+                    run_styles.push(cells[col].style_bits);
+                    run_cols.push(col);
+                    run_widths.push(.max(1, cells[col].width));
+                    col = col + 1;
+                };
+            };
+
+            var runs: vec[shape::ItemizedRun] = shape::itemize_line(sys, [bor]run_cps, [bor]run_styles, false);
+            var nr: int = .len(runs);
+            var[mut] ri: int = 0;
+            while (ri < nr) {
+                if (not runs[ri].is_sprite) { hb_calls = hb_calls + 1; };
+                var sr: shape::ShapedRun = shape::shape_itemized_run(sh, sys, [bor]run_cps, [bor]runs[ri]);
+                var ng: int = .len(sr.glyphs);
+                var[mut] gi: int = 0;
+                while (gi < ng) {
+                    var cl: int = sr.glyphs[gi].cluster;
+                    var[mut] gcol: int = run_start;
+                    var[mut] gspan: int = 1;
+                    var[mut] gcp: int = sr.glyphs[gi].cp;
+                    if (cl >= 0 and cl < .len(run_cols)) {
+                        gcol = run_cols[cl];
+                        gspan = run_widths[cl];
+                        gcp = run_cps[cl];
+                    };
+
+                    // Detect multi-cell ligature span (capped at 8 cells).
+                    if (not sr.is_rtl and gi + 1 < ng) {
+                        var next_cl: int = sr.glyphs[gi + 1].cluster;
+                        if (next_cl > cl and next_cl < .len(run_cols)) {
+                            var diff_cols: int = run_cols[next_cl] - gcol;
+                            if (diff_cols > gspan and diff_cols <= 8) { gspan = diff_cols; };
+                        };
+                    } else if (not sr.is_rtl and gi + 1 == ng and sr.end > cl + 1 and sr.end <= .len(run_cols)) {
+                        var end_col: int = run_cols[sr.end - 1] + run_widths[sr.end - 1];
+                        var diff_end: int = end_col - gcol;
+                        if (diff_end > gspan and diff_end <= 8) { gspan = diff_end; };
+                    };
+
+                    // Opt-in narrow_symbols >= 2 overflow into trailing blank cells.
+                    var narrow_req: int = spec::lookup_narrow_cells([bor]sys.narrow_map, gcp);
+                    if (narrow_req > gspan and narrow_req <= 4) {
+                        var[mut] ok_blank: bol = true;
+                        var[mut] bi: int = gspan;
+                        while (bi < narrow_req) {
+                            if (not is_blank_cell(cells, gcol + bi)) { ok_blank = false; };
+                            bi = bi + 1;
+                        };
+                        if (ok_blank) { gspan = narrow_req; };
+                    };
+
+                    var gid: int = sr.glyphs[gi].glyph_id;
+                    var fid: int = sr.glyphs[gi].face_id;
+                    var sb: bol = sr.glyphs[gi].synthetic_bold;
+                    var si: bol = sr.glyphs[gi].synthetic_italic;
+                    var is_spr: bol = sr.glyphs[gi].is_sprite;
+                    var xo: int = sr.glyphs[gi].px_x_offset;
+                    var yo: int = sr.glyphs[gi].px_y_offset;
+
+                    if (gid != 0 or is_spr) {
+                        var cid: int = ensure_cached_glyph(
+                            sys, gcache, rcfg, fid, gid, gcp, sr.style_bits, gspan,
+                            sb, si, is_spr, [mut, bor]counters,
+                        );
+                        if (cid >= 0) {
+                            var cg_w: int = gcache.entries[cid].w;
+                            var cg_h: int = gcache.entries[cid].h;
+                            var ax: int = gcache.entries[cid].atlas_x;
+                            var ay: int = gcache.entries[cid].atlas_y;
+                            var is_col: bol = gcache.entries[cid].kind == cache::IMG_COLOR_RGBA;
+                            out_slots.push({
+                                col = gcol,
+                                span = gspan,
+                                face_id = fid,
+                                glyph_id = gid,
+                                cache_id = cid,
+                                is_color = is_col,
+                                is_sprite = is_spr,
+                                x_offset = xo,
+                                y_offset = yo,
+                                atlas_x = ax,
+                                atlas_y = ay,
+                                w = cg_w,
+                                h = cg_h,
+                            });
+                        };
+                    };
+                    gi = gi + 1;
+                };
+                ri = ri + 1;
+            };
+        };
+    };
+
+    return {
+        slots = out_slots,
+        hb_calls = hb_calls,
+        fast_path_cells = fast_cells,
+        cache_hits = counters[0],
+        cache_misses = counters[1],
+    };
+};

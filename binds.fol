@@ -1,0 +1,314 @@
+// Reusable pkg_config C imports for FreeType2 (ft), Fontconfig (fc), and HarfBuzz (hb).
+
+pro[exp] attach_ft(app: Artifact): non = {
+    var graph = .build().graph();
+    var ft_pkg = graph.pkg_config("freetype2");
+    app.add_c_import({
+        alias = "ft",
+        header = ft_pkg.header("freetype/freetype.h"),
+        extra_headers = {
+            ft_pkg.header("freetype/ftcolor.h"),
+            ft_pkg.header("freetype/ftmodapi.h"),
+        },
+        provider = ft_pkg.library(),
+        default_error = "infallible",
+        handles = {
+            FtLibrary = { record = "FT_LibraryRec_" },
+            FtFace = {
+                record = "FT_FaceRec_",
+                fields = {
+                    "num_faces",
+                    "face_index",
+                    "face_flags",
+                    "style_flags",
+                    "num_glyphs",
+                    "num_fixed_sizes",
+                    "units_per_EM",
+                    "ascender",
+                    "descender",
+                    "height",
+                    "max_advance_width",
+                    "underline_position",
+                    "underline_thickness",
+                    "glyph",
+                    "size",
+                },
+                string_fields = { "family_name", "style_name" },
+            },
+            FtSize = {
+                record = "FT_SizeRec_",
+                fields = { "metrics" },
+            },
+            FtSizeMetrics = {
+                record = "FT_Size_Metrics_",
+                fields = { "x_ppem", "y_ppem", "ascender", "descender", "height", "max_advance" },
+            },
+            FtGlyphSlot = {
+                record = "FT_GlyphSlotRec_",
+                fields = { "bitmap", "bitmap_left", "bitmap_top", "advance", "metrics", "format" },
+            },
+            FtGlyphMetrics = {
+                record = "FT_Glyph_Metrics_",
+                fields = { "width", "height", "horiBearingX", "horiBearingY", "horiAdvance" },
+            },
+            FtVector = {
+                record = "FT_Vector_",
+                fields = { "x", "y" },
+            },
+            FtBitmap = {
+                record = "FT_Bitmap_",
+                fields = { "rows", "width", "pitch", "pixel_mode", "num_grays" },
+                byte_fields = { "buffer" },
+            },
+        },
+        routines = {
+            FT_Init_FreeType = {
+                error = "status",
+                status_ok = { 0 },
+                status_error = { 1 },
+                out = "alibrary",
+                handle = "FtLibrary",
+                handle_role = "produces",
+            },
+            FT_Done_FreeType = { handle = "FtLibrary", handle_role = "borrows" },
+            FT_New_Face = {
+                error = "status",
+                status_ok = { 0 },
+                status_error = { 1 },
+                out = "aface",
+                string = { "filepathname" },
+                handle = "FtFace",
+                handle_role = "produces",
+                handle_borrows = { "library" },
+            },
+            FT_Done_Face = { handle = "FtFace", handle_role = "borrows" },
+            FT_Set_Pixel_Sizes = { handle = "FtFace", handle_role = "borrows" },
+            FT_Select_Size = { handle = "FtFace", handle_role = "borrows" },
+            FT_Get_Char_Index = { handle = "FtFace", handle_role = "borrows" },
+            FT_Load_Glyph = { handle = "FtFace", handle_role = "borrows" },
+            FT_Render_Glyph = { handle = "FtGlyphSlot", handle_role = "borrows" },
+            FT_Get_Postscript_Name = {
+                handle = "FtFace",
+                handle_role = "borrows",
+                string_result = true,
+            },
+            FT_Property_Set = {
+                handle = "FtLibrary",
+                handle_role = "borrows",
+                string = { "module_name", "property_name" },
+                bytes = { "value" },
+                reads = { "value" },
+            },
+            FT_Palette_Select = {
+                handle = "FtFace",
+                handle_role = "borrows",
+                pass_null = { "apalette" },
+            },
+        },
+    });
+    return;
+};
+
+pro[exp] attach_fc(app: Artifact): non = {
+    var graph = .build().graph();
+    var fc_pkg = graph.pkg_config("fontconfig");
+    app.add_c_import({
+        alias = "fc",
+        header = fc_pkg.header("fontconfig/fontconfig.h"),
+        provider = fc_pkg.library(),
+        default_error = "infallible",
+        handles = {
+            FcConfig = { record = "_FcConfig" },
+            FcPattern = { record = "_FcPattern" },
+            FcCharSet = { record = "_FcCharSet", destroy = "FcCharSetDestroy" },
+            FcObjectSet = { record = "_FcObjectSet", destroy = "FcObjectSetDestroy" },
+            FcFontSet = {
+                record = "_FcFontSet",
+                destroy = "FcFontSetDestroy",
+                fields = { "nfont" },
+                array_fields = { "fonts" },
+            },
+        },
+        routines = {
+            FcInitLoadConfigAndFonts = {
+                handle = "FcConfig",
+                handle_role = "produces",
+                nullable_result = true,
+            },
+            FcConfigDestroy = { handle = "FcConfig", handle_role = "borrows" },
+            FcPatternCreate = {
+                handle = "FcPattern",
+                handle_role = "produces",
+                nullable_result = true,
+            },
+            FcPatternDestroy = { handle = "FcPattern", handle_role = "borrows" },
+            FcPatternAddString = {
+                handle = "FcPattern",
+                handle_role = "borrows",
+                string = { "object", "s" },
+            },
+            FcPatternAddInteger = {
+                handle = "FcPattern",
+                handle_role = "borrows",
+                string = { "object" },
+            },
+            FcPatternAddBool = {
+                handle = "FcPattern",
+                handle_role = "borrows",
+                string = { "object" },
+            },
+            FcPatternAddCharSet = {
+                handle_borrows = { "p", "c" },
+                string = { "object" },
+            },
+            FcPatternGetString = {
+                handle = "FcPattern",
+                handle_role = "borrows",
+                string = { "object" },
+                out = "s",
+                out_string = true,
+                error = "status",
+                status_ok = { 0 },
+                status_error = { 1, 2, 3, 4 },
+            },
+            FcPatternGetInteger = {
+                handle = "FcPattern",
+                handle_role = "borrows",
+                string = { "object" },
+                out = "i",
+                error = "status",
+                status_ok = { 0 },
+                status_error = { 1, 2, 3, 4 },
+            },
+            FcCharSetCreate = {
+                handle = "FcCharSet",
+                handle_role = "produces",
+                nullable_result = true,
+            },
+            FcCharSetDestroy = { handle = "FcCharSet", handle_role = "consumes" },
+            FcCharSetAddChar = { handle = "FcCharSet", handle_role = "borrows" },
+            FcObjectSetCreate = {
+                handle = "FcObjectSet",
+                handle_role = "produces",
+                nullable_result = true,
+            },
+            FcObjectSetDestroy = { handle = "FcObjectSet", handle_role = "consumes" },
+            FcObjectSetAdd = {
+                handle = "FcObjectSet",
+                handle_role = "borrows",
+                string = { "object" },
+            },
+            FcConfigSubstitute = { handle_borrows = { "config", "p" } },
+            FcDefaultSubstitute = { handle = "FcPattern", handle_role = "borrows" },
+            FcFontMatch = {
+                handle = "FcPattern",
+                handle_role = "produces",
+                nullable_result = true,
+                handle_borrows = { "config", "p" },
+                slice = { "result" },
+                writes = { "result" },
+            },
+            FcFontSort = {
+                handle = "FcFontSet",
+                handle_role = "produces",
+                nullable_result = true,
+                handle_borrows = { "config", "p" },
+                pass_null = { "csp" },
+                slice = { "result" },
+                writes = { "result" },
+            },
+            FcFontList = {
+                handle = "FcFontSet",
+                handle_role = "produces",
+                nullable_result = true,
+                handle_borrows = { "config", "p", "os" },
+            },
+            FcFontSetDestroy = { handle = "FcFontSet", handle_role = "consumes" },
+        },
+    });
+    return;
+};
+
+pro[exp] attach_hb(app: Artifact): non = {
+    var graph = .build().graph();
+    var hb_pkg = graph.pkg_config("harfbuzz");
+    app.add_c_import({
+        alias = "hb",
+        header = hb_pkg.header("hb.h"),
+        provider = hb_pkg.library(),
+        default_error = "infallible",
+        handles = {
+            HbBlob = { record = "hb_blob_t" },
+            HbFace = { record = "hb_face_t" },
+            HbFont = { record = "hb_font_t" },
+            HbBuffer = { record = "hb_buffer_t" },
+        },
+        routines = {
+            hb_blob_create_from_file = {
+                handle = "HbBlob",
+                handle_role = "produces",
+                string = { "file_name" },
+            },
+            hb_blob_destroy = { handle = "HbBlob", handle_role = "borrows" },
+            hb_face_create = {
+                handle = "HbFace",
+                handle_role = "produces",
+                handle_borrows = { "blob" },
+            },
+            hb_face_destroy = { handle = "HbFace", handle_role = "borrows" },
+            hb_font_create = {
+                handle = "HbFont",
+                handle_role = "produces",
+                handle_borrows = { "face" },
+            },
+            hb_font_destroy = { handle = "HbFont", handle_role = "borrows" },
+            hb_font_set_scale = { handle = "HbFont", handle_role = "borrows" },
+            hb_font_set_ppem = { handle = "HbFont", handle_role = "borrows" },
+            hb_font_set_variations = {
+                handle = "HbFont",
+                handle_role = "borrows",
+                buffer = "variations",
+                buffer_length = "variations_length",
+                reads = { "variations" },
+            },
+            hb_buffer_create = { handle = "HbBuffer", handle_role = "produces" },
+            hb_buffer_destroy = { handle = "HbBuffer", handle_role = "borrows" },
+            hb_buffer_clear_contents = { handle = "HbBuffer", handle_role = "borrows" },
+            hb_buffer_add_codepoints = {
+                handle = "HbBuffer",
+                handle_role = "borrows",
+                buffer = "text",
+                buffer_length = "text_length",
+                reads = { "text" },
+            },
+            hb_buffer_set_direction = { handle = "HbBuffer", handle_role = "borrows" },
+            hb_buffer_set_script = { handle = "HbBuffer", handle_role = "borrows" },
+            hb_buffer_guess_segment_properties = { handle = "HbBuffer", handle_role = "borrows" },
+            hb_script_from_string = { string = { "str" } },
+            hb_shape = {
+                handle_borrows = { "font", "buffer" },
+                buffer = "features",
+                buffer_length = "num_features",
+                reads = { "features" },
+            },
+            hb_buffer_get_glyph_infos = {
+                handle = "HbBuffer",
+                handle_role = "borrows",
+                borrowed_array_length = "length",
+            },
+            hb_buffer_get_glyph_positions = {
+                handle = "HbBuffer",
+                handle_role = "borrows",
+                borrowed_array_length = "length",
+            },
+        },
+    });
+    return;
+};
+
+pro[exp] attach(app: Artifact): non = {
+    attach_ft(app);
+    attach_fc(app);
+    attach_hb(app);
+    return;
+};

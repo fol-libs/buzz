@@ -1,0 +1,119 @@
+// Declarative per-category glyph fitting and cell alignment rules.
+
+use std: pkg = {"std"};
+use unicode: loc = {"../unicode"};
+
+con[exp] FIT_NONE: int = 0;
+con[exp] FIT_CONTAIN: int = 1;
+con[exp] FIT_STRETCH: int = 2;
+
+con[exp] ALIGN_H_NATIVE: int = 0;
+con[exp] ALIGN_H_CENTER: int = 1;
+con[exp] ALIGN_H_LEFT: int = 2;
+con[exp] ALIGN_H_RIGHT: int = 3;
+
+con[exp] ALIGN_V_BASELINE: int = 0;
+con[exp] ALIGN_V_OPTICAL: int = 1;
+con[exp] ALIGN_V_CENTER: int = 2;
+
+typ[exp] ConstraintRule: rec = {
+    fit: int,
+    align_h: int,
+    align_v: int,
+    pad_x: int,
+    pad_y: int,
+    max_cells: int,
+    allow_overflow: bol,
+};
+
+fun[exp] rule_for(cat: int, is_primary: bol, force_mono: bol, narrow_cells: int): ConstraintRule = {
+    if (cat == unicode::CAT_SPRITE) {
+        return {
+            fit = FIT_STRETCH,
+            align_h = ALIGN_H_LEFT,
+            align_v = ALIGN_V_CENTER,
+            pad_x = 0,
+            pad_y = 0,
+            max_cells = 1,
+            allow_overflow = false,
+        };
+    };
+    if (cat == unicode::CAT_NERD_PUA) {
+        var[mut] mc: int = 1;
+        var[mut] overflow: bol = false;
+        if (narrow_cells >= 2) {
+            mc = narrow_cells;
+            overflow = true;
+        };
+        return {
+            fit = FIT_CONTAIN,
+            align_h = ALIGN_H_CENTER,
+            align_v = ALIGN_V_OPTICAL,
+            pad_x = 0,
+            pad_y = 0,
+            max_cells = mc,
+            allow_overflow = overflow,
+        };
+    };
+    if (cat == unicode::CAT_DINGBAT or cat == unicode::CAT_MATH_ARROW or cat == unicode::CAT_GEOMETRIC) {
+        var[mut] mc: int = 1;
+        var[mut] overflow: bol = false;
+        if (narrow_cells >= 2) {
+            mc = narrow_cells;
+            overflow = true;
+        };
+        return {
+            fit = FIT_CONTAIN,
+            align_h = ALIGN_H_CENTER,
+            align_v = ALIGN_V_OPTICAL,
+            pad_x = 0,
+            pad_y = 0,
+            max_cells = mc,
+            allow_overflow = overflow,
+        };
+    };
+    if (cat == unicode::CAT_EMOJI) {
+        var[mut] mc: int = 2;
+        if (force_mono) { mc = 1; };
+        return {
+            fit = FIT_CONTAIN,
+            align_h = ALIGN_H_CENTER,
+            align_v = ALIGN_V_CENTER,
+            pad_x = 0,
+            pad_y = 0,
+            max_cells = mc,
+            allow_overflow = false,
+        };
+    };
+    if (cat == unicode::CAT_CJK) {
+        return {
+            fit = FIT_CONTAIN,
+            align_h = ALIGN_H_CENTER,
+            align_v = ALIGN_V_BASELINE,
+            pad_x = 0,
+            pad_y = 0,
+            max_cells = 2,
+            allow_overflow = false,
+        };
+    };
+    if (is_primary) {
+        return {
+            fit = FIT_NONE,
+            align_h = ALIGN_H_NATIVE,
+            align_v = ALIGN_V_BASELINE,
+            pad_x = 0,
+            pad_y = 0,
+            max_cells = 1,
+            allow_overflow = false,
+        };
+    };
+    return {
+        fit = FIT_CONTAIN,
+        align_h = ALIGN_H_NATIVE,
+        align_v = ALIGN_V_BASELINE,
+        pad_x = 0,
+        pad_y = 0,
+        max_cells = 1,
+        allow_overflow = false,
+    };
+};

@@ -1,0 +1,171 @@
+// UAX #11 East Asian width and UTS #51 emoji presentation width tables.
+
+fun[exp] is_zero_width(cp: int): bol = {
+    if (cp == 0) { return true; };
+    if (cp < 32 or (cp >= 127 and cp < 160)) { return true; };
+    if (cp == 173) { return true; };
+    if (cp >= 768 and cp <= 879) { return true; };
+    if (cp >= 1155 and cp <= 1161) { return true; };
+    if (cp >= 1425 and cp <= 1469) { return true; };
+    if (cp == 1471 or cp == 1473 or cp == 1474 or cp == 1476 or cp == 1477 or cp == 1479) { return true; };
+    if (cp >= 1552 and cp <= 1562) { return true; };
+    if (cp >= 1611 and cp <= 1631) { return true; };
+    if (cp == 1648 or (cp >= 1750 and cp <= 1756) or (cp >= 1759 and cp <= 1764)) { return true; };
+    if (cp == 1767 or cp == 1768 or (cp >= 1770 and cp <= 1773)) { return true; };
+    if (cp >= 1840 and cp <= 1866) { return true; };
+    if (cp >= 2304 and cp <= 2306) { return true; };
+    if (cp == 2362 or cp == 2364 or (cp >= 2369 and cp <= 2376) or cp == 2381) { return true; };
+    if (cp >= 2385 and cp <= 2391) { return true; };
+    if (cp == 2402 or cp == 2403) { return true; };
+    if (cp == 3633 or (cp >= 3636 and cp <= 3642) or (cp >= 3655 and cp <= 3662)) { return true; };
+    if (cp >= 4957 and cp <= 4959) { return true; };
+    if (cp >= 6832 and cp <= 6911) { return true; };
+    if (cp >= 7616 and cp <= 7679) { return true; };
+    if (cp >= 8203 and cp <= 8207) { return true; };
+    if (cp >= 8234 and cp <= 8238) { return true; };
+    if (cp >= 8288 and cp <= 8303) { return true; };
+    if (cp >= 8400 and cp <= 8447) { return true; };
+    if (cp >= 65024 and cp <= 65039) { return true; };
+    if (cp >= 65056 and cp <= 65071) { return true; };
+    if (cp == 65279) { return true; };
+    if (cp >= 917760 and cp <= 917999) { return true; };
+    return false;
+};
+
+fun[exp] is_emoji_presentation(cp: int): bol = {
+    if (cp == 8986 or cp == 8987) { return true; };
+    if (cp >= 9193 and cp <= 9196) { return true; };
+    if (cp == 9200 or cp == 9203) { return true; };
+    if (cp == 9725 or cp == 9726) { return true; };
+    if (cp == 9748 or cp == 9749) { return true; };
+    if (cp >= 9800 and cp <= 9811) { return true; };
+    if (cp == 9855 or cp == 9875 or cp == 9889 or cp == 9898 or cp == 9899) { return true; };
+    if (cp == 9917 or cp == 9918 or cp == 9924 or cp == 9925 or cp == 9934 or cp == 9940) { return true; };
+    if (cp == 9962 or cp == 9970 or cp == 9971 or cp == 9973 or cp == 9978 or cp == 9981) { return true; };
+    if (cp == 9989 or cp == 9994 or cp == 9995 or cp == 10024 or cp == 10060 or cp == 10062) { return true; };
+    if (cp >= 10067 and cp <= 10069) { return true; };
+    if (cp == 10071 or (cp >= 10133 and cp <= 10135) or cp == 10160 or cp == 10175) { return true; };
+    if (cp == 11035 or cp == 11036 or cp == 11088 or cp == 11093) { return true; };
+    if (cp == 126980 or cp == 127183 or cp == 127374) { return true; };
+    if (cp >= 127377 and cp <= 127386) { return true; };
+    if (cp >= 127462 and cp <= 127487) { return true; };
+    if (cp == 127489 or cp == 127514 or cp == 127535) { return true; };
+    if (cp >= 127538 and cp <= 127542) { return true; };
+    if (cp >= 127544 and cp <= 127546) { return true; };
+    if (cp == 127568 or cp == 127569) { return true; };
+    if (cp >= 127744 and cp <= 127776) { return true; };
+    if (cp >= 127789 and cp <= 127797) { return true; };
+    if (cp >= 127799 and cp <= 127868) { return true; };
+    if (cp >= 127870 and cp <= 127891) { return true; };
+    if (cp >= 127904 and cp <= 127946) { return true; };
+    if (cp >= 127951 and cp <= 127955) { return true; };
+    if (cp >= 127968 and cp <= 127984) { return true; };
+    if (cp == 127988 or (cp >= 127992 and cp <= 128062)) { return true; };
+    if (cp == 128064 or (cp >= 128066 and cp <= 128252)) { return true; };
+    if (cp >= 128255 and cp <= 128317) { return true; };
+    if (cp >= 128331 and cp <= 128334) { return true; };
+    if (cp >= 128336 and cp <= 128359) { return true; };
+    if (cp == 128378 or cp == 128405 or cp == 128406 or cp == 128420) { return true; };
+    if (cp >= 128507 and cp <= 128591) { return true; };
+    if (cp >= 128640 and cp <= 128709) { return true; };
+    if (cp == 128716 or (cp >= 128720 and cp <= 128722) or (cp >= 128725 and cp <= 128727)) { return true; };
+    if (cp >= 128732 and cp <= 128735) { return true; };
+    if (cp == 128747 or cp == 128748 or (cp >= 128756 and cp <= 128764)) { return true; };
+    if (cp >= 128992 and cp <= 129003) { return true; };
+    if (cp == 129008) { return true; };
+    if (cp >= 129292 and cp <= 129338) { return true; };
+    if (cp >= 129340 and cp <= 129349) { return true; };
+    if (cp >= 129351 and cp <= 129535) { return true; };
+    if (cp >= 129648 and cp <= 129784) { return true; };
+    return false;
+};
+
+fun[exp] is_extended_pictographic(cp: int): bol = {
+    if (is_emoji_presentation(cp)) { return true; };
+    if (cp == 169 or cp == 174 or cp == 8252 or cp == 8265 or cp == 8482 or cp == 8505) { return true; };
+    if (cp >= 8596 and cp <= 8601) { return true; };
+    if (cp == 8617 or cp == 8618) { return true; };
+    if (cp >= 8986 and cp <= 9215) { return true; };
+    if (cp == 9410 or cp == 9642 or cp == 9643 or cp == 9654 or cp == 9664) { return true; };
+    if (cp >= 9723 and cp <= 9726) { return true; };
+    if (cp >= 9728 and cp <= 10175) { return true; };
+    if (cp == 10548 or cp == 10549) { return true; };
+    if (cp >= 11013 and cp <= 11015) { return true; };
+    if (cp == 12336 or cp == 12349 or cp == 12951 or cp == 12953) { return true; };
+    if (cp >= 126976 and cp <= 129791) { return true; };
+    return false;
+};
+
+fun[exp] is_east_asian_wide(cp: int): bol = {
+    if (cp >= 4352 and cp <= 4447) { return true; };
+    if (cp == 9001 or cp == 9002) { return true; };
+    if (cp >= 11904 and cp <= 12350) { return true; };
+    if (cp >= 12353 and cp <= 13311) { return true; };
+    if (cp >= 13312 and cp <= 19903) { return true; };
+    if (cp >= 19968 and cp <= 42191) { return true; };
+    if (cp >= 43360 and cp <= 43391) { return true; };
+    if (cp >= 44032 and cp <= 55203) { return true; };
+    if (cp >= 63744 and cp <= 64255) { return true; };
+    if (cp >= 65040 and cp <= 65049) { return true; };
+    if (cp >= 65072 and cp <= 65131) { return true; };
+    if (cp >= 65281 and cp <= 65376) { return true; };
+    if (cp >= 65504 and cp <= 65510) { return true; };
+    if (cp >= 110592 and cp <= 110882) { return true; };
+    if (cp >= 127488 and cp <= 127743) { return true; };
+    if (cp >= 131072 and cp <= 262141) { return true; };
+    return false;
+};
+
+fun[exp] char_width(cp: int): int = {
+    if (cp == 1109742) { return 1; };
+    if (is_zero_width(cp)) { return 0; };
+    if (is_emoji_presentation(cp)) { return 2; };
+    if (is_east_asian_wide(cp)) { return 2; };
+    return 1;
+};
+
+fun[exp] is_skin_tone(cp: int): bol = {
+    return cp >= 127995 and cp <= 127999;
+};
+
+fun[exp] is_regional_indicator(cp: int): bol = {
+    return cp >= 127462 and cp <= 127487;
+};
+
+fun[exp] cluster_width(cps[bor]: vec[int], grapheme_mode: bol): int = {
+    var n: int = .len(cps);
+    if (n == 0) { return 0; };
+    var first: int = cps[0];
+    if (first == 1109742) { return 1; };
+    if (not grapheme_mode) {
+        var[mut] total: int = 0;
+        var[mut] i: int = 0;
+        while (i < n) {
+            total = total + char_width(cps[i]);
+            i = i + 1;
+        };
+        return total;
+    };
+    if (n >= 2 and is_regional_indicator(first) and is_regional_indicator(cps[1])) {
+        return 2;
+    };
+    var[mut] has_vs15: bol = false;
+    var[mut] has_vs16: bol = false;
+    var[mut] has_zwj: bol = false;
+    var[mut] has_skin: bol = false;
+    var[mut] has_keycap: bol = false;
+    var[mut] i: int = 1;
+    while (i < n) {
+        var c: int = cps[i];
+        if (c == 65038) { has_vs15 = true; };
+        if (c == 65039) { has_vs16 = true; };
+        if (c == 8205) { has_zwj = true; };
+        if (is_skin_tone(c)) { has_skin = true; };
+        if (c == 8419) { has_keycap = true; };
+        i = i + 1;
+    };
+    if (has_zwj or has_skin or has_keycap) { return 2; };
+    if (has_vs15 and not has_vs16) { return 1; };
+    if (has_vs16 and is_extended_pictographic(first)) { return 2; };
+    return char_width(first);
+};

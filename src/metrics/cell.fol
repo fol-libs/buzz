@@ -1,0 +1,105 @@
+// Core font metrics, cell metrics, modify_font adjustments, and decoration positions.
+
+use std: pkg = {"std"};
+
+typ[exp] FontMetrics: rec = {
+    px_size: int,
+    units_per_em: int,
+    ascender: int,
+    descender: int,
+    line_height: int,
+    advance: int,
+    cap_height: int,
+    x_height: int,
+    underline_pos: int,
+    underline_thickness: int,
+    strikeout_pos: int,
+    strikeout_thickness: int,
+};
+
+typ[exp] ModifyFont: rec = {
+    cell_width_px: int,
+    cell_width_pct: int,
+    cell_height_px: int,
+    cell_height_pct: int,
+    baseline_px: int,
+    underline_pos_px: int,
+    underline_thickness_px: int,
+    strikethrough_pos_px: int,
+    strikethrough_thickness_px: int,
+};
+
+typ[exp] CellMetrics: rec = {
+    cell_w: int,
+    cell_h: int,
+    baseline: int,
+    optical_mid_y: int,
+    cap_height: int,
+    x_height: int,
+    underline_y: int,
+    underline_h: int,
+    strike_y: int,
+    strike_h: int,
+};
+
+fun[exp] default_modify(): ModifyFont = {
+    return {
+        cell_width_px = 0,
+        cell_width_pct = 100,
+        cell_height_px = 0,
+        cell_height_pct = 100,
+        baseline_px = 0,
+        underline_pos_px = 0,
+        underline_thickness_px = 0,
+        strikethrough_pos_px = 0,
+        strikethrough_thickness_px = 0,
+    };
+};
+
+fun[exp] round_flt(v: flt): int = {
+    if (v >= 0.0) { return .flt_to_int(.flt_floor_f(v + 0.5)); };
+    return 0 - .flt_to_int(.flt_floor_f(0.5 - v));
+};
+
+fun[exp] pt_to_px(pt: flt, dpi: flt): int = {
+    var px: int = round_flt(pt * dpi / 72.0);
+    return .max(1, px);
+};
+
+fun[exp] compute_cell_metrics(fm[bor]: FontMetrics, mod[bor]: ModifyFont): CellMetrics = {
+    var base_w: int = .max(1, fm.advance);
+    var base_h: int = .max(1, fm.line_height);
+    var[mut] pct_w: int = 100;
+    if (mod.cell_width_pct > 0) { pct_w = mod.cell_width_pct; };
+    var[mut] pct_h: int = 100;
+    if (mod.cell_height_pct > 0) { pct_h = mod.cell_height_pct; };
+    var cell_w: int = .max(1, (base_w * pct_w + 50) / 100 + mod.cell_width_px);
+    var cell_h: int = .max(1, (base_h * pct_h + 50) / 100 + mod.cell_height_px);
+    var extra_h: int = cell_h - base_h;
+    var lead_top: int = extra_h / 2;
+    var raw_base: int = fm.ascender + lead_top + mod.baseline_px;
+    var baseline: int = .max(1, .min(cell_h - 1, raw_base));
+    var[mut] cap_h: int = .max(1, (fm.ascender * 72) / 100);
+    if (fm.cap_height > 0) { cap_h = fm.cap_height; };
+    var[mut] x_h: int = .max(1, (cap_h * 72) / 100);
+    if (fm.x_height > 0) { x_h = fm.x_height; };
+    var optical_mid_y: int = .max(0, .min(cell_h - 1, baseline - (cap_h + x_h) / 4));
+    var ul_h: int = .max(1, fm.underline_thickness + mod.underline_thickness_px);
+    var raw_ul_y: int = baseline - fm.underline_pos + mod.underline_pos_px;
+    var ul_y: int = .max(0, .min(cell_h - ul_h, raw_ul_y));
+    var st_h: int = .max(1, fm.strikeout_thickness + mod.strikethrough_thickness_px);
+    var raw_st_y: int = baseline - fm.strikeout_pos + mod.strikethrough_pos_px;
+    var st_y: int = .max(0, .min(cell_h - st_h, raw_st_y));
+    return {
+        cell_w = cell_w,
+        cell_h = cell_h,
+        baseline = baseline,
+        optical_mid_y = optical_mid_y,
+        cap_height = cap_h,
+        x_height = x_h,
+        underline_y = ul_y,
+        underline_h = ul_h,
+        strike_y = st_y,
+        strike_h = st_h,
+    };
+};

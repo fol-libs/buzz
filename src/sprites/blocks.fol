@@ -1,0 +1,44 @@
+// Block Elements (U+2580..259F) analytical sprite rasterizer.
+
+pro[exp] rasterize_block(buf[mut, bor]: vec[u8], cp: int, w: int, h: int): non = {
+    if (cp == 9600) { fill_rect(buf, w, h, 0, 0, w, h / 2, 255); return; };
+    if (cp >= 9601 and cp <= 9608) {
+        var eighths: int = cp - 9600;
+        var top: int = h - (h * eighths + 4) / 8;
+        fill_rect(buf, w, h, 0, top, w, h, 255);
+        return;
+    };
+    if (cp >= 9609 and cp <= 9615) {
+        var eighths: int = 9616 - cp;
+        var right: int = (w * eighths + 4) / 8;
+        fill_rect(buf, w, h, 0, 0, right, h, 255);
+        return;
+    };
+    if (cp == 9616) { fill_rect(buf, w, h, w / 2, 0, w, h, 255); return; };
+    if (cp == 9617) { fill_rect(buf, w, h, 0, 0, w, h, 64); return; };
+    if (cp == 9618) { fill_rect(buf, w, h, 0, 0, w, h, 128); return; };
+    if (cp == 9619) { fill_rect(buf, w, h, 0, 0, w, h, 192); return; };
+    if (cp == 9620) { fill_rect(buf, w, h, 0, 0, w, .max(1, (h + 4) / 8), 255); return; };
+    if (cp == 9621) { fill_rect(buf, w, h, w - .max(1, (w + 4) / 8), 0, w, h, 255); return; };
+    var[mut] q: int = 0;
+    when(cp) {
+        is(9622) { q = 1; }
+        is(9623) { q = 2; }
+        is(9624) { q = 4; }
+        is(9625) { q = 7; }
+        is(9626) { q = 6; }
+        is(9627) { q = 13; }
+        is(9628) { q = 14; }
+        is(9629) { q = 8; }
+        is(9630) { q = 9; }
+        is(9631) { q = 11; }
+        * { q = 0; }
+    };
+    var mx: int = w / 2;
+    var my: int = h / 2;
+    if (.bit_and(q, 4) != 0) { fill_rect(buf, w, h, 0, 0, mx, my, 255); };
+    if (.bit_and(q, 8) != 0) { fill_rect(buf, w, h, mx, 0, w, my, 255); };
+    if (.bit_and(q, 1) != 0) { fill_rect(buf, w, h, 0, my, mx, h, 255); };
+    if (.bit_and(q, 2) != 0) { fill_rect(buf, w, h, mx, my, w, h, 255); };
+    return;
+};

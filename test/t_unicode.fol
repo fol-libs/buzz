@@ -1,0 +1,57 @@
+// Pure-FOL unit tests for buzz::unicode (UTF-8, widths, graphemes, scripts, categories, BiDi, linebreaks).
+
+pro[] run_unicode(): int = {
+    var[mut] bad: int = 0;
+
+    var sample_cps: vec[int] = { 65, 945, 10052, 20013, 128640, 983040 };
+    var enc: str = unicode::encode_utf8([bor]sample_cps);
+    var dec: vec[int] = unicode::decode_utf8(enc);
+    bad = bad + expect_ok("unicode", "utf8 roundtrip len", .len(dec) == 6);
+    bad = bad + expect_ok("unicode", "utf8 roundtrip plane15", dec[5] == 983040 and dec[4] == 128640);
+
+    bad = bad + expect_ok("unicode", "width ascii", unicode::char_width(65) == 1);
+    bad = bad + expect_ok("unicode", "width combining", unicode::char_width(769) == 0);
+    bad = bad + expect_ok("unicode", "width cjk", unicode::char_width(20013) == 2);
+    bad = bad + expect_ok("unicode", "width emoji", unicode::char_width(128640) == 2);
+    var vs15: vec[int] = { 10052, 65038 };
+    var vs16: vec[int] = { 10052, 65039 };
+    bad = bad + expect_ok("unicode", "cluster vs15 narrow", unicode::cluster_width([bor]vs15, true) == 1);
+    bad = bad + expect_ok("unicode", "cluster vs16 wide", unicode::cluster_width([bor]vs16, true) == 2);
+    var flag: vec[int] = { 127482, 127480 };
+    bad = bad + expect_ok("unicode", "cluster flag wide", unicode::cluster_width([bor]flag, true) == 2);
+
+    var g_seq: vec[int] = { 101, 769, 128105, 8205, 128187, 127482, 127480, 13, 10 };
+    var spans: vec[unicode::ClusterSpan] = unicode::segment_clusters([bor]g_seq);
+    bad = bad + expect_ok("unicode", "grapheme count == 4", .len(spans) == 4);
+    bad = bad + expect_ok("unicode", "grapheme e+acute", spans[0].start == 0 and spans[0].end_ex == 2);
+    bad = bad + expect_ok("unicode", "grapheme zwj", spans[1].start == 2 and spans[1].end_ex == 5);
+    bad = bad + expect_ok("unicode", "grapheme flag", spans[2].start == 5 and spans[2].end_ex == 7);
+    bad = bad + expect_ok("unicode", "grapheme crlf", spans[3].start == 7 and spans[3].end_ex == 9);
+
+    bad = bad + expect_ok("unicode", "script latin", unicode::detect_script(65) == unicode::SCRIPT_LATIN);
+    bad = bad + expect_ok("unicode", "script arabic", unicode::detect_script(1605) == unicode::SCRIPT_ARABIC);
+    bad = bad + expect_ok("unicode", "script han", unicode::detect_script(20013) == unicode::SCRIPT_HAN);
+    bad = bad + expect_ok("unicode", "script tag Arab", unicode::script_tag(unicode::SCRIPT_ARABIC) == "Arab");
+    bad = bad + expect_ok("unicode", "cat text", unicode::classify_category(65) == unicode::CAT_TEXT);
+    bad = bad + expect_ok("unicode", "cat dingbat snowflake", unicode::classify_category(10052) == unicode::CAT_DINGBAT);
+    bad = bad + expect_ok("unicode", "cat nerd pua", unicode::classify_category(61563) == unicode::CAT_NERD_PUA);
+    bad = bad + expect_ok("unicode", "cat plane15 pua", unicode::classify_category(985610) == unicode::CAT_NERD_PUA);
+    bad = bad + expect_ok("unicode", "cat sprite powerline", unicode::classify_category(57520) == unicode::CAT_SPRITE);
+    bad = bad + expect_ok("unicode", "cat sprite box", unicode::classify_category(9472) == unicode::CAT_SPRITE);
+    bad = bad + expect_ok("unicode", "cat emoji", unicode::classify_category(128640) == unicode::CAT_EMOJI);
+    bad = bad + expect_ok("unicode", "cat cjk", unicode::classify_category(20013) == unicode::CAT_CJK);
+
+    var arab: vec[int] = { 1605, 1585, 1581, 1576, 1575 };
+    bad = bad + expect_ok("unicode", "bidi arabic dir", unicode::paragraph_dir([bor]arab, false) == unicode::DIR_RTL);
+    bad = bad + expect_ok("unicode", "bidi force_ltr", unicode::paragraph_dir([bor]arab, true) == unicode::DIR_LTR);
+    var ar_runs: vec[unicode::BidiRun] = unicode::resolve_runs([bor]arab, false);
+    bad = bad + expect_ok("unicode", "bidi arabic run rtl", .len(ar_runs) == 1 and ar_runs[0].dir == unicode::DIR_RTL);
+
+    var lb_cps: vec[int] = unicode::decode_utf8("hello world\nfoo");
+    var lb: vec[int] = unicode::break_opportunities([bor]lb_cps);
+    bad = bad + expect_ok("unicode", "linebreak after space", lb[5] == unicode::BREAK_ALLOWED);
+    bad = bad + expect_ok("unicode", "linebreak mid-word prohibited", lb[1] == unicode::BREAK_PROHIBITED);
+    bad = bad + expect_ok("unicode", "linebreak newline mandatory", lb[11] == unicode::BREAK_MANDATORY);
+
+    return bad;
+};

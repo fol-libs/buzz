@@ -1,0 +1,129 @@
+// Procedural pixel-exact terminal sprite dispatcher and uniform-grid Braille rasterizer.
+
+use std: pkg = {"std"};
+
+fun[] to_u8(v: int): u8 = {
+    var c: int = .max(0, .min(255, v));
+    return .narrow(c) || 0;
+};
+
+pro[] set_px(buf[mut, bor]: vec[u8], w: int, h: int, x: int, y: int, alpha: int): non = {
+    if (x < 0 or x >= w or y < 0 or y >= h) { return; };
+    var idx: int = y * w + x;
+    var cur: int = .widen(buf[idx]);
+    if (alpha > cur) { buf[idx] = to_u8(alpha); };
+    return;
+};
+
+pro[] fill_rect(buf[mut, bor]: vec[u8], w: int, h: int, x0: int, y0: int, x1: int, y1: int, alpha: int): non = {
+    var lx: int = .max(0, x0);
+    var rx: int = .min(w, x1);
+    var ty: int = .max(0, y0);
+    var by: int = .min(h, y1);
+    var[mut] y: int = ty;
+    while (y < by) {
+        var[mut] x: int = lx;
+        while (x < rx) {
+            set_px(buf, w, h, x, y, alpha);
+            x = x + 1;
+        };
+        y = y + 1;
+    };
+    return;
+};
+
+fun[] sqrt_f(v: flt): flt = {
+    if (v <= 0.0) { return 0.0; };
+    var[mut] x: flt = v;
+    if (x < 1.0) { x = 1.0; };
+    var[mut] i: int = 0;
+    while (i < 10) {
+        x = 0.5 * (x + v / x);
+        i = i + 1;
+    };
+    return x;
+};
+
+fun[exp] sprite_has(cp: int): bol = {
+    if (cp >= 9472 and cp <= 9631) { return true; };
+    if (cp >= 10240 and cp <= 10495) { return true; };
+    if (cp >= 57520 and cp <= 57559) { return true; };
+    if (cp >= 60928 and cp <= 60939) { return true; };
+    if (cp >= 118016 and cp <= 118447) { return true; };
+    if (cp >= 129792 and cp <= 130031) { return true; };
+    return false;
+};
+
+// Uniformly spaced 2x4 Braille cell rasterizer (U+2800..28FF).
+pro[] rasterize_braille(buf[mut, bor]: vec[u8], cp: int, w: int, h: int): non = {
+    var bits: int = cp - 10240;
+    if (bits == 0) { return; };
+    var dot_w: int = .max(1, (w * 28) / 100);
+    var dot_h: int = .max(1, (h * 15) / 100);
+    var col0: int = .max(0, (w / 4) - dot_w / 2);
+    var col1: int = .min(w - dot_w, ((w * 3) / 4) - dot_w / 2);
+    var[mut] r: int = 0;
+    while (r < 4) {
+        var cy: int = ((2 * r + 1) * h) / 8;
+        var y0: int = .max(0, .min(h - dot_h, cy - dot_h / 2));
+        var[mut] left_bit: int = 0;
+        var[mut] right_bit: int = 0;
+        if (r == 0) { left_bit = 1; right_bit = 8; }
+        else if (r == 1) { left_bit = 2; right_bit = 16; }
+        else if (r == 2) { left_bit = 4; right_bit = 32; }
+        else { left_bit = 64; right_bit = 128; };
+        if (.bit_and(bits, left_bit) != 0) {
+            var[mut] py: int = y0;
+            while (py < y0 + dot_h) {
+                var[mut] px: int = col0;
+                while (px < col0 + dot_w) {
+                    buf[py * w + px] = to_u8(255);
+                    px = px + 1;
+                };
+                py = py + 1;
+            };
+        };
+        if (.bit_and(bits, right_bit) != 0) {
+            var[mut] py: int = y0;
+            while (py < y0 + dot_h) {
+                var[mut] px: int = col1;
+                while (px < col1 + dot_w) {
+                    buf[py * w + px] = to_u8(255);
+                    px = px + 1;
+                };
+                py = py + 1;
+            };
+        };
+        r = r + 1;
+    };
+    return;
+};
+
+pro[exp] sprite_rasterize_u8(cp: int, w: int, h: int): vec[u8] = {
+    var cw: int = .max(1, w);
+    var ch: int = .max(1, h);
+    var total: int = cw * ch;
+    var[mut] buf: vec[u8] = {};
+    buf.reserve(total);
+    var[mut] i: int = 0;
+    while (i < total) {
+        buf.push(0);
+        i = i + 1;
+    };
+    if (cp >= 9472 and cp <= 9599) {
+        rasterize_box([mut, bor]buf, cp, cw, ch);
+    } else if (cp >= 9600 and cp <= 9631) {
+        rasterize_block([mut, bor]buf, cp, cw, ch);
+    } else if (cp >= 10240 and cp <= 10495) {
+        rasterize_braille([mut, bor]buf, cp, cw, ch);
+    } else if (cp >= 57520 and cp <= 57559) {
+        rasterize_powerline([mut, bor]buf, cp, cw, ch);
+    } else if (cp >= 60928 and cp <= 60939) {
+        rasterize_progress([mut, bor]buf, cp, cw, ch);
+    } else if (cp >= 118016 and cp <= 118447) {
+        rasterize_octant([mut, bor]buf, cp, cw, ch);
+    } else if (cp >= 129792 and cp <= 130031) {
+        rasterize_legacy([mut, bor]buf, cp, cw, ch);
+    };
+    return buf;
+};

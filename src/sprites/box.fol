@@ -1,0 +1,303 @@
+// Box drawing (U+2500..257F) procedural sprites.
+
+con ARM_NONE: int = 0;
+con ARM_LIGHT: int = 1;
+con ARM_HEAVY: int = 2;
+con ARM_DOUBLE: int = 3;
+
+pro[] draw_line_aa(buf[mut, bor]: vec[u8], w: int, h: int, x0: flt, y0: flt, x1: flt, y1: flt, thick: flt): non = {
+    var dx: flt = x1 - x0;
+    var dy: flt = y1 - y0;
+    var len2: flt = dx * dx + dy * dy;
+    if (len2 < 0.0001) { return; };
+    var half_t: flt = thick * 0.5;
+    var[mut] y: int = 0;
+    while (y < h) {
+        var py: flt = .int_to_flt(y) + 0.5;
+        var[mut] x: int = 0;
+        while (x < w) {
+            var px: flt = .int_to_flt(x) + 0.5;
+            var[mut] t: flt = ((px - x0) * dx + (py - y0) * dy) / len2;
+            if (t < 0.0) { t = 0.0; };
+            if (t > 1.0) { t = 1.0; };
+            var cx: flt = x0 + t * dx;
+            var cy: flt = y0 + t * dy;
+            var dist: flt = sqrt_f((px - cx) * (px - cx) + (py - cy) * (py - cy));
+            var cov: flt = half_t + 0.5 - dist;
+            if (cov > 0.0) {
+                var[mut] a: flt = cov;
+                if (a > 1.0) { a = 1.0; };
+                set_px(buf, w, h, x, y, .flt_to_int(a * 255.0));
+            };
+            x = x + 1;
+        };
+        y = y + 1;
+    };
+    return;
+};
+
+pro[] draw_arc_corner(buf[mut, bor]: vec[u8], w: int, h: int, cx: flt, cy: flt, rx: flt, ry: flt, thick: flt): non = {
+    var[mut] min_r: flt = rx;
+    if (ry < min_r) { min_r = ry; };
+    var half_t: flt = thick * 0.5;
+    var[mut] y: int = 0;
+    while (y < h) {
+        var py: flt = .int_to_flt(y) + 0.5;
+        var[mut] x: int = 0;
+        while (x < w) {
+            var px: flt = .int_to_flt(x) + 0.5;
+            var nx: flt = (px - cx) / rx;
+            var ny: flt = (py - cy) / ry;
+            var r: flt = sqrt_f(nx * nx + ny * ny);
+            var dist: flt = (r - 1.0) * min_r;
+            if (dist < 0.0) { dist = 0.0 - dist; };
+            var cov: flt = half_t + 0.5 - dist;
+            if (cov > 0.0) {
+                var[mut] a: flt = cov;
+                if (a > 1.0) { a = 1.0; };
+                set_px(buf, w, h, x, y, .flt_to_int(a * 255.0));
+            };
+            x = x + 1;
+        };
+        y = y + 1;
+    };
+    return;
+};
+
+// Packed 4-arm descriptor: bits 0..1=left, 2..3=right, 4..5=up, 6..7=down.
+fun[] pack_arms(l: int, r: int, u: int, d: int): int = {
+    return l + r * 4 + u * 16 + d * 64;
+};
+
+fun[] box_arms(cp: int): int = {
+    var L: int = ARM_LIGHT;
+    var H: int = ARM_HEAVY;
+    var D: int = ARM_DOUBLE;
+    var N: int = ARM_NONE;
+    when(cp) {
+        is(9472) { return pack_arms(L, L, N, N); }
+        is(9473) { return pack_arms(H, H, N, N); }
+        is(9474) { return pack_arms(N, N, L, L); }
+        is(9475) { return pack_arms(N, N, H, H); }
+        is(9484) { return pack_arms(N, L, N, L); }
+        is(9485) { return pack_arms(N, H, N, L); }
+        is(9486) { return pack_arms(N, L, N, H); }
+        is(9487) { return pack_arms(N, H, N, H); }
+        is(9488) { return pack_arms(L, N, N, L); }
+        is(9489) { return pack_arms(H, N, N, L); }
+        is(9490) { return pack_arms(L, N, N, H); }
+        is(9491) { return pack_arms(H, N, N, H); }
+        is(9492) { return pack_arms(N, L, L, N); }
+        is(9493) { return pack_arms(N, H, L, N); }
+        is(9494) { return pack_arms(N, L, H, N); }
+        is(9495) { return pack_arms(N, H, H, N); }
+        is(9496) { return pack_arms(L, N, L, N); }
+        is(9497) { return pack_arms(H, N, L, N); }
+        is(9498) { return pack_arms(L, N, H, N); }
+        is(9499) { return pack_arms(H, N, H, N); }
+        is(9500) { return pack_arms(N, L, L, L); }
+        is(9501) { return pack_arms(N, H, L, L); }
+        is(9502) { return pack_arms(N, L, H, L); }
+        is(9503) { return pack_arms(N, L, L, H); }
+        is(9504) { return pack_arms(N, L, H, H); }
+        is(9505) { return pack_arms(N, H, H, L); }
+        is(9506) { return pack_arms(N, H, L, H); }
+        is(9507) { return pack_arms(N, H, H, H); }
+        is(9508) { return pack_arms(L, N, L, L); }
+        is(9509) { return pack_arms(H, N, L, L); }
+        is(9510) { return pack_arms(L, N, H, L); }
+        is(9511) { return pack_arms(L, N, L, H); }
+        is(9512) { return pack_arms(L, N, H, H); }
+        is(9513) { return pack_arms(H, N, H, L); }
+        is(9514) { return pack_arms(H, N, L, H); }
+        is(9515) { return pack_arms(H, N, H, H); }
+        is(9516) { return pack_arms(L, L, N, L); }
+        is(9517) { return pack_arms(H, L, N, L); }
+        is(9518) { return pack_arms(L, H, N, L); }
+        is(9519) { return pack_arms(H, H, N, L); }
+        is(9520) { return pack_arms(L, L, N, H); }
+        is(9521) { return pack_arms(H, L, N, H); }
+        is(9522) { return pack_arms(L, H, N, H); }
+        is(9523) { return pack_arms(H, H, N, H); }
+        is(9524) { return pack_arms(L, L, L, N); }
+        is(9525) { return pack_arms(H, L, L, N); }
+        is(9526) { return pack_arms(L, H, L, N); }
+        is(9527) { return pack_arms(H, H, L, N); }
+        is(9528) { return pack_arms(L, L, H, N); }
+        is(9529) { return pack_arms(H, L, H, N); }
+        is(9530) { return pack_arms(L, H, H, N); }
+        is(9531) { return pack_arms(H, H, H, N); }
+        is(9532) { return pack_arms(L, L, L, L); }
+        is(9533) { return pack_arms(H, L, L, L); }
+        is(9534) { return pack_arms(L, H, L, L); }
+        is(9535) { return pack_arms(H, H, L, L); }
+        is(9536) { return pack_arms(L, L, H, L); }
+        is(9537) { return pack_arms(L, L, L, H); }
+        is(9538) { return pack_arms(L, L, H, H); }
+        is(9539) { return pack_arms(H, L, H, L); }
+        is(9540) { return pack_arms(L, H, H, L); }
+        is(9541) { return pack_arms(H, L, L, H); }
+        is(9542) { return pack_arms(L, H, L, H); }
+        is(9543) { return pack_arms(H, H, H, L); }
+        is(9544) { return pack_arms(H, H, L, H); }
+        is(9545) { return pack_arms(H, L, H, H); }
+        is(9546) { return pack_arms(L, H, H, H); }
+        is(9547) { return pack_arms(H, H, H, H); }
+        is(9552) { return pack_arms(D, D, N, N); }
+        is(9553) { return pack_arms(N, N, D, D); }
+        is(9554) { return pack_arms(N, D, N, L); }
+        is(9555) { return pack_arms(N, L, N, D); }
+        is(9556) { return pack_arms(N, D, N, D); }
+        is(9557) { return pack_arms(D, N, N, L); }
+        is(9558) { return pack_arms(L, N, N, D); }
+        is(9559) { return pack_arms(D, N, N, D); }
+        is(9560) { return pack_arms(N, D, L, N); }
+        is(9561) { return pack_arms(N, L, D, N); }
+        is(9562) { return pack_arms(N, D, D, N); }
+        is(9563) { return pack_arms(D, N, L, N); }
+        is(9564) { return pack_arms(L, N, D, N); }
+        is(9565) { return pack_arms(D, N, D, N); }
+        is(9566) { return pack_arms(N, D, L, L); }
+        is(9567) { return pack_arms(N, L, D, D); }
+        is(9568) { return pack_arms(N, D, D, D); }
+        is(9569) { return pack_arms(D, N, L, L); }
+        is(9570) { return pack_arms(L, N, D, D); }
+        is(9571) { return pack_arms(D, N, D, D); }
+        is(9572) { return pack_arms(D, D, N, L); }
+        is(9573) { return pack_arms(L, L, N, D); }
+        is(9574) { return pack_arms(D, D, N, D); }
+        is(9575) { return pack_arms(D, D, L, N); }
+        is(9576) { return pack_arms(L, L, D, N); }
+        is(9577) { return pack_arms(D, D, D, N); }
+        is(9578) { return pack_arms(D, D, L, L); }
+        is(9579) { return pack_arms(L, L, D, D); }
+        is(9580) { return pack_arms(D, D, D, D); }
+        is(9588) { return pack_arms(L, N, N, N); }
+        is(9589) { return pack_arms(N, N, L, N); }
+        is(9590) { return pack_arms(N, L, N, N); }
+        is(9591) { return pack_arms(N, N, N, L); }
+        is(9592) { return pack_arms(H, N, N, N); }
+        is(9593) { return pack_arms(N, N, H, N); }
+        is(9594) { return pack_arms(N, H, N, N); }
+        is(9595) { return pack_arms(N, N, N, H); }
+        is(9596) { return pack_arms(L, H, N, N); }
+        is(9597) { return pack_arms(N, N, L, H); }
+        is(9598) { return pack_arms(H, L, N, N); }
+        is(9599) { return pack_arms(N, N, H, L); }
+        * { return 0; }
+    };
+};
+
+pro[] draw_dashed_h(buf[mut, bor]: vec[u8], w: int, h: int, count: int, thick: int): non = {
+    var cy: int = (h - thick) / 2;
+    var[mut] i: int = 0;
+    while (i < count) {
+        var seg0: int = (i * w) / count;
+        var seg1: int = ((i + 1) * w) / count;
+        var dash_w: int = .max(1, ((seg1 - seg0) * 65) / 100);
+        fill_rect(buf, w, h, seg0, cy, seg0 + dash_w, cy + thick, 255);
+        i = i + 1;
+    };
+    return;
+};
+
+pro[] draw_dashed_v(buf[mut, bor]: vec[u8], w: int, h: int, count: int, thick: int): non = {
+    var cx: int = (w - thick) / 2;
+    var[mut] i: int = 0;
+    while (i < count) {
+        var seg0: int = (i * h) / count;
+        var seg1: int = ((i + 1) * h) / count;
+        var dash_h: int = .max(1, ((seg1 - seg0) * 65) / 100);
+        fill_rect(buf, w, h, cx, seg0, cx + thick, seg0 + dash_h, 255);
+        i = i + 1;
+    };
+    return;
+};
+
+pro[exp] rasterize_box(buf[mut, bor]: vec[u8], cp: int, w: int, h: int): non = {
+    var light: int = .max(1, (w + 5) / 10);
+    var heavy: int = .max(light + 1, light * 2);
+    var cx: int = w / 2;
+    var cy: int = h / 2;
+    var lx0: int = cx - light / 2;
+    var ly0: int = cy - light / 2;
+    var hx0: int = cx - heavy / 2;
+    var hy0: int = cy - heavy / 2;
+    var gap: int = .max(1, light);
+
+    // Balanced dashed lines (2, 3, or 4 dashes).
+    if (cp == 9476) { draw_dashed_h(buf, w, h, 3, light); return; };
+    if (cp == 9477) { draw_dashed_h(buf, w, h, 3, heavy); return; };
+    if (cp == 9478) { draw_dashed_v(buf, w, h, 3, light); return; };
+    if (cp == 9479) { draw_dashed_v(buf, w, h, 3, heavy); return; };
+    if (cp == 9480) { draw_dashed_h(buf, w, h, 4, light); return; };
+    if (cp == 9481) { draw_dashed_h(buf, w, h, 4, heavy); return; };
+    if (cp == 9482) { draw_dashed_v(buf, w, h, 4, light); return; };
+    if (cp == 9483) { draw_dashed_v(buf, w, h, 4, heavy); return; };
+    if (cp == 9548) { draw_dashed_h(buf, w, h, 2, light); return; };
+    if (cp == 9549) { draw_dashed_h(buf, w, h, 2, heavy); return; };
+    if (cp == 9550) { draw_dashed_v(buf, w, h, 2, light); return; };
+    if (cp == 9551) { draw_dashed_v(buf, w, h, 2, heavy); return; };
+
+    // Rounded arcs (U+256D..2570).
+    var rx: flt = .int_to_flt(w) * 0.5;
+    var ry: flt = .int_to_flt(h) * 0.5;
+    var tf: flt = .int_to_flt(light);
+    if (cp == 9581) { draw_arc_corner(buf, w, h, .int_to_flt(w), .int_to_flt(h), rx, ry, tf); return; };
+    if (cp == 9582) { draw_arc_corner(buf, w, h, 0.0, .int_to_flt(h), rx, ry, tf); return; };
+    if (cp == 9583) { draw_arc_corner(buf, w, h, 0.0, 0.0, rx, ry, tf); return; };
+    if (cp == 9584) { draw_arc_corner(buf, w, h, .int_to_flt(w), 0.0, rx, ry, tf); return; };
+
+    // Diagonals (U+2571..2573).
+    if (cp == 9585 or cp == 9587) {
+        draw_line_aa(buf, w, h, .int_to_flt(w), 0.0, 0.0, .int_to_flt(h), tf);
+    };
+    if (cp == 9586 or cp == 9587) {
+        draw_line_aa(buf, w, h, 0.0, 0.0, .int_to_flt(w), .int_to_flt(h), tf);
+    };
+    if (cp >= 9585 and cp <= 9587) { return; };
+
+    var arms: int = box_arms(cp);
+    var left_a: int = arms % 4;
+    var right_a: int = (arms / 4) % 4;
+    var up_a: int = (arms / 16) % 4;
+    var down_a: int = (arms / 64) % 4;
+
+    var has_dbl_v: bol = up_a == ARM_DOUBLE or down_a == ARM_DOUBLE;
+    var has_dbl_h: bol = left_a == ARM_DOUBLE or right_a == ARM_DOUBLE;
+    var[mut] x_mid_l: int = lx0;
+    var[mut] x_mid_r: int = lx0 + light;
+    if (has_dbl_v) { x_mid_l = lx0 - gap; x_mid_r = lx0 + light + gap; };
+    var[mut] y_mid_t: int = ly0;
+    var[mut] y_mid_b: int = ly0 + light;
+    if (has_dbl_h) { y_mid_t = ly0 - gap; y_mid_b = ly0 + light + gap; };
+
+    if (left_a == ARM_LIGHT) { fill_rect(buf, w, h, 0, ly0, x_mid_r, ly0 + light, 255); }
+    else if (left_a == ARM_HEAVY) { fill_rect(buf, w, h, 0, hy0, hx0 + heavy, hy0 + heavy, 255); }
+    else if (left_a == ARM_DOUBLE) {
+        fill_rect(buf, w, h, 0, ly0 - gap, x_mid_r, ly0 - gap + light, 255);
+        fill_rect(buf, w, h, 0, ly0 + gap, x_mid_r, ly0 + gap + light, 255);
+    };
+
+    if (right_a == ARM_LIGHT) { fill_rect(buf, w, h, x_mid_l, ly0, w, ly0 + light, 255); }
+    else if (right_a == ARM_HEAVY) { fill_rect(buf, w, h, hx0, hy0, w, hy0 + heavy, 255); }
+    else if (right_a == ARM_DOUBLE) {
+        fill_rect(buf, w, h, x_mid_l, ly0 - gap, w, ly0 - gap + light, 255);
+        fill_rect(buf, w, h, x_mid_l, ly0 + gap, w, ly0 + gap + light, 255);
+    };
+
+    if (up_a == ARM_LIGHT) { fill_rect(buf, w, h, lx0, 0, lx0 + light, y_mid_b, 255); }
+    else if (up_a == ARM_HEAVY) { fill_rect(buf, w, h, hx0, 0, hx0 + heavy, hy0 + heavy, 255); }
+    else if (up_a == ARM_DOUBLE) {
+        fill_rect(buf, w, h, lx0 - gap, 0, lx0 - gap + light, y_mid_b, 255);
+        fill_rect(buf, w, h, lx0 + gap, 0, lx0 + gap + light, y_mid_b, 255);
+    };
+
+    if (down_a == ARM_LIGHT) { fill_rect(buf, w, h, lx0, y_mid_t, lx0 + light, h, 255); }
+    else if (down_a == ARM_HEAVY) { fill_rect(buf, w, h, hx0, hy0, hx0 + heavy, h, 255); }
+    else if (down_a == ARM_DOUBLE) {
+        fill_rect(buf, w, h, lx0 - gap, y_mid_t, lx0 - gap + light, h, 255);
+        fill_rect(buf, w, h, lx0 + gap, y_mid_t, lx0 + gap + light, h, 255);
+    };
+    return;
+};

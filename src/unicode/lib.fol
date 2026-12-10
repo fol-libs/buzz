@@ -1,0 +1,126 @@
+// UTF-8/UTF-32 codecs and public unicode facade.
+
+use std: pkg = {"std"};
+
+typ[exp] Utf8Step: rec = {
+    cp: int,
+    next_pos: int,
+    valid: bol,
+};
+
+fun[exp] to_u8(n: int): u8 = {
+    return .narrow(.bit_and(n, 255)) || 0;
+};
+
+fun[exp] decode_utf8_at(bytes[bor]: vec[u8], pos: int): Utf8Step = {
+    var n: int = .len(bytes);
+    if (pos < 0 or pos >= n) {
+        return { cp = 65533, next_pos = n, valid = false };
+    };
+    var b0: int = .widen(bytes[pos]);
+    if (b0 < 128) {
+        return { cp = b0, next_pos = pos + 1, valid = true };
+    };
+    var[mut] need: int = 0;
+    var[mut] cp: int = 0;
+    var[mut] min_cp: int = 0;
+    if (b0 >= 194 and b0 <= 223) {
+        need = 1;
+        cp = .bit_and(b0, 31);
+        min_cp = 128;
+    } else if (b0 >= 224 and b0 <= 239) {
+        need = 2;
+        cp = .bit_and(b0, 15);
+        min_cp = 2048;
+    } else if (b0 >= 240 and b0 <= 244) {
+        need = 3;
+        cp = .bit_and(b0, 7);
+        min_cp = 65536;
+    } else {
+        return { cp = 65533, next_pos = pos + 1, valid = false };
+    };
+    if (pos + need >= n) {
+        return { cp = 65533, next_pos = pos + 1, valid = false };
+    };
+    var[mut] k: int = 1;
+    while (k <= need) {
+        var bk: int = .widen(bytes[pos + k]);
+        if (.bit_and(bk, 192) != 128) {
+            return { cp = 65533, next_pos = pos + 1, valid = false };
+        };
+        cp = .bit_or(.shl(cp, 6), .bit_and(bk, 63));
+        k = k + 1;
+    };
+    if (cp < min_cp or cp > 1114111 or (cp >= 55296 and cp <= 57343)) {
+        return { cp = 65533, next_pos = pos + 1, valid = false };
+    };
+    return { cp = cp, next_pos = pos + need + 1, valid = true };
+};
+
+fun[exp] decode_utf8(text: str): vec[int] = {
+    var bytes: vec[u8] = .str_bytes(text);
+    var n: int = .len(bytes);
+    var[mut] out: vec[int] = {};
+    out.reserve(n);
+    var[mut] pos: int = 0;
+    while (pos < n) {
+        var step: Utf8Step = decode_utf8_at([bor]bytes, pos);
+        out.push(step.cp);
+        pos = step.next_pos;
+    };
+    return out;
+};
+
+pro[exp] push_utf8_cp(out[mut, bor]: vec[u8], cp: int): non = {
+    var[mut] c: int = cp;
+    if (c < 0 or c > 1114111 or (c >= 55296 and c <= 57343)) { c = 65533; };
+    if (c < 128) {
+        out.push(to_u8(c));
+    } else if (c < 2048) {
+        out.push(to_u8(.bit_or(192, .ushr(c, 6))));
+        out.push(to_u8(.bit_or(128, .bit_and(c, 63))));
+    } else if (c < 65536) {
+        out.push(to_u8(.bit_or(224, .ushr(c, 12))));
+        out.push(to_u8(.bit_or(128, .bit_and(.ushr(c, 6), 63))));
+        out.push(to_u8(.bit_or(128, .bit_and(c, 63))));
+    } else {
+        out.push(to_u8(.bit_or(240, .ushr(c, 18))));
+        out.push(to_u8(.bit_or(128, .bit_and(.ushr(c, 12), 63))));
+        out.push(to_u8(.bit_or(128, .bit_and(.ushr(c, 6), 63))));
+        out.push(to_u8(.bit_or(128, .bit_and(c, 63))));
+    };
+    return;
+};
+
+fun[exp] encode_utf8(cps[bor]: vec[int]): str = {
+    var n: int = .len(cps);
+    var[mut] buf: vec[u8] = {};
+    buf.reserve(n);
+    var[mut] i: int = 0;
+    while (i < n) {
+        var[mut] c: int = cps[i];
+        if (c < 0 or c > 1114111 or (c >= 55296 and c <= 57343)) { c = 65533; };
+        if (c < 128) {
+            buf.push(to_u8(c));
+        } else if (c < 2048) {
+            buf.push(to_u8(.bit_or(192, .ushr(c, 6))));
+            buf.push(to_u8(.bit_or(128, .bit_and(c, 63))));
+        } else if (c < 65536) {
+            buf.push(to_u8(.bit_or(224, .ushr(c, 12))));
+            buf.push(to_u8(.bit_or(128, .bit_and(.ushr(c, 6), 63))));
+            buf.push(to_u8(.bit_or(128, .bit_and(c, 63))));
+        } else {
+            buf.push(to_u8(.bit_or(240, .ushr(c, 18))));
+            buf.push(to_u8(.bit_or(128, .bit_and(.ushr(c, 12), 63))));
+            buf.push(to_u8(.bit_or(128, .bit_and(.ushr(c, 6), 63))));
+            buf.push(to_u8(.bit_or(128, .bit_and(c, 63))));
+        };
+        i = i + 1;
+    };
+    return .str_from_bytes(buf);
+};
+
+fun[exp] encode_cp(cp: int): str = {
+    var one: vec[int] = { cp };
+    return encode_utf8([bor]one);
+};

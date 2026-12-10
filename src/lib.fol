@@ -1,0 +1,24 @@
+// Top-level buzz library facade.
+
+use unicode: loc = {"unicode"};
+use spec: loc = {"spec"};
+use metrics: loc = {"metrics"};
+use constraint: loc = {"constraint"};
+use sprites: loc = {"sprites"};
+use cache: loc = {"cache"};
+use layout: loc = {"layout"};
+use fontdb: loc = {"fontdb"};
+use shape: loc = {"shape"};
+use raster: loc = {"raster"};
+use grid: loc = {"grid"};
+use cli: loc = {"cli"};
+
+con[exp] VERSION: str = "0.1.0";
+
+pro[exp] layout_text_buffer(
+    sys[mut, bor]: fontdb::FontSystem,
+    sh[mut, bor]: shape::Shaper,
+    buf[bor]: layout::TextBuffer,
+): vec[layout::LayoutLine] = {
+    return grid::layout_text_buffer(sys, sh, buf);
+};

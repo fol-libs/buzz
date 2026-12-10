@@ -1,0 +1,341 @@
+// HarfBuzz shaping engine for primary and fallback runs with OpenType features and variable axes.
+
+use hb: pkg = {"hb"};
+use unicode: loc = {"../unicode"};
+use spec: loc = {"../spec"};
+use fontdb: loc = {"../fontdb"};
+
+typ[exp] ShapedGlyph: rec = {
+    glyph_id: int,
+    face_id: int,
+    cluster: int,
+    x_advance_266: int,
+    y_advance_266: int,
+    x_offset_266: int,
+    y_offset_266: int,
+    px_advance: int,
+    px_x_offset: int,
+    px_y_offset: int,
+    synthetic_bold: bol,
+    synthetic_italic: bol,
+    is_sprite: bol,
+    cp: int,
+};
+
+typ[exp] ShapedRun: rec = {
+    face_id: int,
+    script: int,
+    is_rtl: bol,
+    style_bits: int,
+    is_sprite: bol,
+    is_pua: bol,
+    start: int,
+    end: int,
+    glyphs: vec[ShapedGlyph],
+};
+
+typ[exp] Shaper()(lin, fin): rec = {
+    hb_buf: hb::HbBuffer,
+    features: vec[spec::FeatureTag],
+    axes: vec[spec::VarAxis],
+};
+
+pro[exp] (Shaper)finalize(): non = {
+    return;
+};
+
+fun[] to_u32(v: int): u32 = {
+    return .narrow(v) || 0;
+};
+
+fun[] to_i32(v: int): i32 = {
+    return .narrow(v) || 0;
+};
+
+fun[] int_to_f32(n: int): f32 = {
+    var[mut] neg: bol = false;
+    var[mut] x: int = n;
+    if (x < 0) {
+        neg = true;
+        x = 0 - x;
+    };
+    var[mut] acc: f32 = 0.0;
+    var[mut] bit: f32 = 1.0;
+    while (x > 0) {
+        if (.bit_and(x, 1) != 0) { acc = acc + bit; };
+        bit = bit + bit;
+        x = .ushr(x, 1);
+    };
+    if (neg) { return 0.0 - acc; };
+    return acc;
+};
+
+fun[] to_f32(v: flt): f32 = {
+    var scaled: int = .flt_to_int(v * 1000.0);
+    return int_to_f32(scaled) / 1000.0;
+};
+
+fun[] round_266(v: int): int = {
+    if (v >= 0) { return (v + 32) / 64; };
+    return (v - 32) / 64;
+};
+
+pro[exp] new_shaper(): Shaper = {
+    var buf: hb::HbBuffer = hb::hb_buffer_create();
+    return {
+        hb_buf = [mov]buf,
+        features = {},
+        axes = {},
+    };
+};
+
+pro[exp] set_features(sh[mut, bor]: Shaper, feats: vec[spec::FeatureTag]): non = {
+    sh.features = feats;
+    return;
+};
+
+pro[exp] set_axes(sh[mut, bor]: Shaper, axes: vec[spec::VarAxis]): non = {
+    sh.axes = axes;
+    return;
+};
+
+pro[] build_hb_features(feats[bor]: vec[spec::FeatureTag], ps_name: str): vec[hb::hb_feature_t] = {
+    var filtered: vec[spec::FeatureTag] = spec::features_for_ps(feats, ps_name);
+    var[mut] out: vec[hb::hb_feature_t] = {};
+    var n: int = .len(filtered);
+    out.reserve(n);
+    var[mut] i: int = 0;
+    while (i < n) {
+        var tag_i: int = spec::tag_to_u32([cln]filtered[i].tag);
+        out.push({
+            tag = to_u32(tag_i),
+            value = to_u32(filtered[i].value),
+            start = 0,
+            end = 4294967295,
+        });
+        i = i + 1;
+    };
+    return out;
+};
+
+pro[] build_hb_variations(axes[bor]: vec[spec::VarAxis]): vec[hb::hb_variation_t] = {
+    var[mut] out: vec[hb::hb_variation_t] = {};
+    var n: int = .len(axes);
+    out.reserve(n);
+    var[mut] i: int = 0;
+    while (i < n) {
+        var tag_i: int = spec::tag_to_u32([cln]axes[i].tag);
+        out.push({
+            tag = to_u32(tag_i),
+            value = to_f32(axes[i].value),
+        });
+        i = i + 1;
+    };
+    return out;
+};
+
+pro[] run_hb_shape(
+    hb_buf[bor]: hb::HbBuffer,
+    hfonts[mut, bor]: vec[hb::HbFont],
+    face_id: int,
+    cps_u32[bor]: vec[u32],
+    is_rtl: bol,
+    script_tag: str,
+    hb_feats[bor]: vec[hb::hb_feature_t],
+    hb_vars[bor]: vec[hb::hb_variation_t],
+): vec[ShapedGlyph] = {
+    var[mut] glyphs: vec[ShapedGlyph] = {};
+    var hopt: opt[hb::HbFont] = fontdb::take_hb_font(hfonts, face_id);
+    when(hopt) {
+        on(hf) {
+            if (.len(hb_vars) > 0) {
+                hb::hb_font_set_variations([bor]hf, hb_vars);
+            };
+            hb::hb_buffer_clear_contents(hb_buf);
+            var n_cp: int = .len(cps_u32);
+            hb::hb_buffer_add_codepoints(hb_buf, cps_u32, 0, to_i32(n_cp));
+            if (is_rtl) {
+                hb::hb_buffer_set_direction(hb_buf, hb::HB_DIRECTION_RTL);
+            } else {
+                hb::hb_buffer_set_direction(hb_buf, hb::HB_DIRECTION_LTR);
+            };
+            var sc_u32: u32 = hb::hb_script_from_string([bor]script_tag, 4);
+            hb::hb_buffer_set_script(hb_buf, sc_u32);
+            hb::hb_buffer_guess_segment_properties(hb_buf);
+            hb::hb_shape([bor]hf, hb_buf, hb_feats);
+
+            var infos: vec[hb::hb_glyph_info_t] = hb::hb_buffer_get_glyph_infos(hb_buf);
+            var pos: vec[hb::hb_glyph_position_t] = hb::hb_buffer_get_glyph_positions(hb_buf);
+            var ng: int = .len(infos);
+            glyphs.reserve(ng);
+            var[mut] i: int = 0;
+            while (i < ng) {
+                var gid: int = .widen(infos[i].codepoint);
+                var cl: int = .widen(infos[i].cluster);
+                var xa: int = .widen(pos[i].x_advance);
+                var ya: int = .widen(pos[i].y_advance);
+                var xo: int = .widen(pos[i].x_offset);
+                var yo: int = .widen(pos[i].y_offset);
+                glyphs.push({
+                    glyph_id = gid,
+                    face_id = face_id,
+                    cluster = cl,
+                    x_advance_266 = xa,
+                    y_advance_266 = ya,
+                    x_offset_266 = xo,
+                    y_offset_266 = yo,
+                    px_advance = round_266(xa),
+                    px_x_offset = round_266(xo),
+                    px_y_offset = round_266(yo),
+                    synthetic_bold = false,
+                    synthetic_italic = false,
+                    is_sprite = false,
+                    cp = 0,
+                });
+                i = i + 1;
+            };
+            fontdb::put_hb_font(hfonts, face_id, [mov]hf);
+        }
+        * { }
+    };
+    return glyphs;
+};
+
+pro[exp] shape_itemized_run(
+    sh[mut, bor]: Shaper,
+    sys[mut, bor]: fontdb::FontSystem,
+    cps[bor]: vec[int],
+    run[bor]: ItemizedRun,
+): ShapedRun = {
+    var[mut] glyphs: vec[ShapedGlyph] = {};
+    if (run.is_sprite or run.face_id < 0) {
+        var cw: int = sys.cell.cell_w;
+        var[mut] i: int = run.start;
+        while (i < run.end) {
+            var cp: int = cps[i];
+            glyphs.push({
+                glyph_id = cp,
+                face_id = 0 - 1,
+                cluster = i,
+                x_advance_266 = cw * 64,
+                y_advance_266 = 0,
+                x_offset_266 = 0,
+                y_offset_266 = 0,
+                px_advance = cw,
+                px_x_offset = 0,
+                px_y_offset = 0,
+                synthetic_bold = false,
+                synthetic_italic = false,
+                is_sprite = run.is_sprite,
+                cp = cp,
+            });
+            i = i + 1;
+        };
+        return {
+            face_id = run.face_id,
+            script = run.script,
+            is_rtl = run.is_rtl,
+            style_bits = run.style_bits,
+            is_sprite = run.is_sprite,
+            is_pua = run.is_pua,
+            start = run.start,
+            end = run.end,
+            glyphs = glyphs,
+        };
+    };
+
+    var[mut] cps_u32: vec[u32] = {};
+    cps_u32.reserve(run.end - run.start);
+    var[mut] k: int = run.start;
+    while (k < run.end) {
+        cps_u32.push(to_u32(cps[k]));
+        k = k + 1;
+    };
+
+    var ps_name: str = [cln]sys.table.metas[run.face_id].postscript_name;
+    var hb_feats: vec[hb::hb_feature_t] = build_hb_features([bor]sh.features, ps_name);
+    var hb_vars: vec[hb::hb_variation_t] = build_hb_variations([bor]sh.axes);
+    var sc_tag: str = unicode::script_tag(run.script);
+
+    var[mut] raw: vec[ShapedGlyph] = run_hb_shape(
+        [bor]sh.hb_buf,
+        [mut, bor]sys.hb_fonts,
+        run.face_id,
+        [bor]cps_u32,
+        run.is_rtl,
+        sc_tag,
+        [bor]hb_feats,
+        [bor]hb_vars,
+    );
+
+    var ng: int = .len(raw);
+    var[mut] gi: int = 0;
+    while (gi < ng) {
+        var abs_cl: int = run.start + raw[gi].cluster;
+        raw[gi].cluster = abs_cl;
+        raw[gi].synthetic_bold = run.synthetic_bold;
+        raw[gi].synthetic_italic = run.synthetic_italic;
+        if (abs_cl >= 0 and abs_cl < .len(cps)) {
+            raw[gi].cp = cps[abs_cl];
+        };
+        gi = gi + 1;
+    };
+
+    return {
+        face_id = run.face_id,
+        script = run.script,
+        is_rtl = run.is_rtl,
+        style_bits = run.style_bits,
+        is_sprite = false,
+        is_pua = run.is_pua,
+        start = run.start,
+        end = run.end,
+        glyphs = raw,
+    };
+};
+
+pro[exp] shape_codepoints(
+    sh[mut, bor]: Shaper,
+    sys[mut, bor]: fontdb::FontSystem,
+    cps[bor]: vec[int],
+    styles[bor]: vec[int],
+    force_ltr: bol,
+): vec[ShapedRun] = {
+    var runs: vec[ItemizedRun] = itemize_line(sys, cps, styles, force_ltr);
+    var[mut] out: vec[ShapedRun] = {};
+    var n: int = .len(runs);
+    out.reserve(n);
+    var[mut] i: int = 0;
+    while (i < n) {
+        var sr: ShapedRun = shape_itemized_run(sh, sys, cps, [bor]runs[i]);
+        out.push(sr);
+        i = i + 1;
+    };
+    return out;
+};
+
+pro[exp] shape_line(
+    sh[mut, bor]: Shaper,
+    sys[mut, bor]: fontdb::FontSystem,
+    text: str,
+    style_bits: int,
+    force_ltr: bol,
+): vec[ShapedRun] = {
+    var cps: vec[int] = unicode::decode_utf8(text);
+    var n: int = .len(cps);
+    var[mut] styles: vec[int] = {};
+    styles.reserve(n);
+    var[mut] i: int = 0;
+    while (i < n) {
+        styles.push(style_bits);
+        i = i + 1;
+    };
+    return shape_codepoints(sh, sys, [bor]cps, [bor]styles, force_ltr);
+};
+
+pro[exp] close(sh: Shaper): non = {
+    var[mut] s: Shaper = [mov]sh;
+    hb::hb_buffer_destroy([bor]s.hb_buf);
+    [fin]s;
+    return;
+};

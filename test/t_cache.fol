@@ -1,0 +1,54 @@
+// Pure-FOL unit tests for buzz::cache (GlyphCache LRU + AtlasPacker shelf packing & eviction).
+
+fun[] make_img(kind: int, w: int, h: int, fill: u8): cache::RasterImage = {
+    var[mut] bpp: int = 1;
+    if (kind == cache::IMG_COLOR_RGBA) { bpp = 4; };
+    var total: int = w * h * bpp;
+    var[mut] bytes: vec[u8] = {};
+    bytes.reserve(total);
+    var[mut] i: int = 0;
+    while (i < total) {
+        bytes.push(fill);
+        i = i + 1;
+    };
+    return { kind = kind, w = w, h = h, bytes = bytes };
+};
+
+pro[] run_cache(): int = {
+    var[mut] bad: int = 0;
+
+    var[mut] gc: cache::GlyphCache = cache::new_cache(32, 64);
+    var k1: cache::GlyphKey = { face_id = 0, glyph_id = 65, style = 0, px_size = 17, width_cells = 1, subpixel_x = 0 };
+    var k2: cache::GlyphKey = { face_id = 1, glyph_id = 99, style = 0, px_size = 17, width_cells = 2, subpixel_x = 0 };
+    var img1: cache::RasterImage = make_img(cache::IMG_MONO8, 10, 18, 200);
+    var img2: cache::RasterImage = make_img(cache::IMG_COLOR_RGBA, 20, 18, 255);
+
+    var idx1: int = cache::insert([mut, bor]gc, [bor]k1, [bor]img1);
+    var idx2: int = cache::insert([mut, bor]gc, [bor]k2, [bor]img2);
+    bad = bad + expect_ok("cache", "insert two distinct glyphs", idx1 == 0 and idx2 == 1 and gc.live_count == 2);
+
+    var hit: opt[int] = cache::lookup([mut, bor]gc, [bor]k1);
+    var[mut] hit_ok: bol = false;
+    when(hit) {
+        on(i) { hit_ok = i == 0; }
+        * { }
+    };
+    bad = bad + expect_ok("cache", "cache hit k1", hit_ok);
+
+    var ops: vec[cache::AtlasUploadOp] = cache::drain_uploads([mut, bor]gc.packer);
+    bad = bad + expect_ok("cache", "drain upload ops == 2", .len(ops) == 2);
+    var ops2: vec[cache::AtlasUploadOp] = cache::drain_uploads([mut, bor]gc.packer);
+    bad = bad + expect_ok("cache", "drain clears queue", .len(ops2) == 0);
+
+    var gen_before: int = gc.packer.atlas_gen;
+    var[mut] i: int = 0;
+    while (i < 25) {
+        var ki: cache::GlyphKey = { face_id = 0, glyph_id = 200 + i, style = 0, px_size = 17, width_cells = 1, subpixel_x = 0 };
+        var im: cache::RasterImage = make_img(cache::IMG_MONO8, 16, 16, 128);
+        var _id: int = cache::insert([mut, bor]gc, [bor]ki, [bor]im);
+        i = i + 1;
+    };
+    bad = bad + expect_ok("cache", "atlas wrap bumps generation", gc.packer.atlas_gen > gen_before);
+
+    return bad;
+};

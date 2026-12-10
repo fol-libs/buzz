@@ -1,0 +1,209 @@
+// Renderer-agnostic shelf atlas packer (R8 mono, RGBA8 color, RGB3 LCD) with drainable upload queue.
+
+con[exp] TEX_MONO8: int = 1;
+con[exp] TEX_COLOR_RGBA: int = 2;
+con[exp] TEX_LCD_RGB: int = 3;
+
+typ[exp] AtlasUploadOp: rec = {
+    tex_kind: int,
+    x: int,
+    y: int,
+    w: int,
+    h: int,
+    bytes: vec[u8],
+};
+
+typ[exp] AtlasRect: rec = {
+    ok: bol,
+    x: int,
+    y: int,
+    w: int,
+    h: int,
+    evicted: bol,
+};
+
+typ[exp] Shelf: rec = {
+    y: int,
+    h: int,
+    next_x: int,
+};
+
+typ[exp] AtlasPlane: rec = {
+    tex_kind: int,
+    width: int,
+    height: int,
+    pad: int,
+    shelves: vec[Shelf],
+    next_y: int,
+    used_pixels: int,
+};
+
+typ[exp] AtlasPacker: rec = {
+    mono: AtlasPlane,
+    color: AtlasPlane,
+    lcd: AtlasPlane,
+    atlas_gen: int,
+    upload_ops: vec[AtlasUploadOp],
+};
+
+fun[] new_plane(kind: int, w: int, h: int, pad: int): AtlasPlane = {
+    return {
+        tex_kind = kind,
+        width = .max(16, w),
+        height = .max(16, h),
+        pad = .max(0, pad),
+        shelves = {},
+        next_y = .max(0, pad),
+        used_pixels = 0,
+    };
+};
+
+fun[exp] new_packer(mono_size: int, color_size: int, lcd_size: int): AtlasPacker = {
+    return {
+        mono = new_plane(TEX_MONO8, mono_size, mono_size, 1),
+        color = new_plane(TEX_COLOR_RGBA, color_size, color_size, 1),
+        lcd = new_plane(TEX_LCD_RGB, lcd_size, lcd_size, 1),
+        atlas_gen = 1,
+        upload_ops = {},
+    };
+};
+
+pro[] reset_plane(p[mut, bor]: AtlasPlane): non = {
+    p.shelves = {};
+    p.next_y = p.pad;
+    p.used_pixels = 0;
+    return;
+};
+
+pro[] plane_try_alloc(p[mut, bor]: AtlasPlane, w: int, h: int): AtlasRect = {
+    if (w <= 0 or h <= 0) {
+        return { ok = true, x = 0, y = 0, w = 0, h = 0, evicted = false };
+    };
+    if (w + p.pad * 2 > p.width or h + p.pad * 2 > p.height) {
+        return { ok = false, x = 0, y = 0, w = w, h = h, evicted = false };
+    };
+    var n: int = .len(p.shelves);
+    var[mut] best_idx: int = 0 - 1;
+    var[mut] best_waste: int = 1000000;
+    var[mut] i: int = 0;
+    while (i < n) {
+        var sh: Shelf = p.shelves[i];
+        if (sh.h >= h and sh.next_x + w + p.pad <= p.width) {
+            var waste: int = sh.h - h;
+            if (waste < best_waste and waste <= 8) {
+                best_waste = waste;
+                best_idx = i;
+            };
+        };
+        i = i + 1;
+    };
+    if (best_idx >= 0) {
+        var ax: int = p.shelves[best_idx].next_x;
+        var ay: int = p.shelves[best_idx].y;
+        p.shelves[best_idx].next_x = ax + w + p.pad;
+        p.used_pixels = p.used_pixels + w * h;
+        return { ok = true, x = ax, y = ay, w = w, h = h, evicted = false };
+    };
+    if (p.next_y + h + p.pad <= p.height) {
+        var ay: int = p.next_y;
+        var ax: int = p.pad;
+        p.shelves.push({ y = ay, h = h, next_x = ax + w + p.pad });
+        p.next_y = ay + h + p.pad;
+        p.used_pixels = p.used_pixels + w * h;
+        return { ok = true, x = ax, y = ay, w = w, h = h, evicted = false };
+    };
+    return { ok = false, x = 0, y = 0, w = w, h = h, evicted = false };
+};
+
+pro[] clone_bytes(src[bor]: vec[u8]): vec[u8] = {
+    var n: int = .len(src);
+    var[mut] out: vec[u8] = {};
+    out.reserve(n);
+    var[mut] i: int = 0;
+    while (i < n) {
+        out.push(src[i]);
+        i = i + 1;
+    };
+    return out;
+};
+
+fun[] copy_bytes(src[bor]: vec[u8]): vec[u8] = {
+    var n: int = .len(src);
+    var[mut] out: vec[u8] = {};
+    out.reserve(n);
+    var[mut] i: int = 0;
+    while (i < n) {
+        out.push(src[i]);
+        i = i + 1;
+    };
+    return out;
+};
+
+pro[exp] pack_image(packer[mut, bor]: AtlasPacker, tex_kind: int, w: int, h: int, bytes[bor]: vec[u8]): AtlasRect = {
+    var[mut] rect: AtlasRect = { ok = false, x = 0, y = 0, w = w, h = h, evicted = false };
+    if (tex_kind == TEX_COLOR_RGBA) {
+        rect = plane_try_alloc([mut, bor]packer.color, w, h);
+        if (not rect.ok) {
+            reset_plane([mut, bor]packer.color);
+            packer.atlas_gen = packer.atlas_gen + 1;
+            rect = plane_try_alloc([mut, bor]packer.color, w, h);
+            rect.evicted = true;
+        };
+    } else if (tex_kind == TEX_LCD_RGB) {
+        rect = plane_try_alloc([mut, bor]packer.lcd, w, h);
+        if (not rect.ok) {
+            reset_plane([mut, bor]packer.lcd);
+            packer.atlas_gen = packer.atlas_gen + 1;
+            rect = plane_try_alloc([mut, bor]packer.lcd, w, h);
+            rect.evicted = true;
+        };
+    } else {
+        rect = plane_try_alloc([mut, bor]packer.mono, w, h);
+        if (not rect.ok) {
+            reset_plane([mut, bor]packer.mono);
+            packer.atlas_gen = packer.atlas_gen + 1;
+            rect = plane_try_alloc([mut, bor]packer.mono, w, h);
+            rect.evicted = true;
+        };
+    };
+    if (rect.ok and w > 0 and h > 0) {
+        packer.upload_ops.push({
+            tex_kind = tex_kind,
+            x = rect.x,
+            y = rect.y,
+            w = w,
+            h = h,
+            bytes = copy_bytes(bytes),
+        });
+    };
+    return rect;
+};
+
+pro[exp] drain_uploads(packer[mut, bor]: AtlasPacker): vec[AtlasUploadOp] = {
+    var n: int = .len(packer.upload_ops);
+    var[mut] out: vec[AtlasUploadOp] = {};
+    out.reserve(n);
+    var[mut] i: int = 0;
+    while (i < n) {
+        out.push({
+            tex_kind = packer.upload_ops[i].tex_kind,
+            x = packer.upload_ops[i].x,
+            y = packer.upload_ops[i].y,
+            w = packer.upload_ops[i].w,
+            h = packer.upload_ops[i].h,
+            bytes = copy_bytes([bor]packer.upload_ops[i].bytes),
+        });
+        i = i + 1;
+    };
+    packer.upload_ops = {};
+    return out;
+};
+
+pro[exp] reset_all(packer[mut, bor]: AtlasPacker): non = {
+    reset_plane([mut, bor]packer.mono);
+    reset_plane([mut, bor]packer.color);
+    reset_plane([mut, bor]packer.lcd);
+    packer.upload_ops = {};
+    packer.atlas_gen = packer.atlas_gen + 1;
+    return;
+};

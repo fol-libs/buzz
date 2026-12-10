@@ -1,0 +1,91 @@
+// Cursor hit-testing and selection rectangle extraction for laid-out TextBuffer lines.
+
+typ[exp] Cursor: rec = {
+    line: int,
+    byte_index: int,
+    x: flt,
+    y: flt,
+};
+
+typ[exp] Selection: rec = {
+    start_line: int,
+    start_byte: int,
+    end_line: int,
+    end_byte: int,
+};
+
+typ[exp] Rect: rec = {
+    x: flt,
+    y: flt,
+    w: flt,
+    h: flt,
+};
+
+fun[exp] hit_test(lines[bor]: vec[LayoutLine], line_height: flt, x: flt, y: flt): Cursor = {
+    var n: int = .len(lines);
+    if (n == 0) {
+        return { line = 0, byte_index = 0, x = 0.0, y = 0.0 };
+    };
+    var[mut] li: int = 0;
+    if (line_height > 0.0 and y > 0.0) {
+        li = .flt_to_int(.flt_floor_f(y / line_height));
+    };
+    if (li < 0) { li = 0; };
+    if (li >= n) { li = n - 1; };
+    var ln_y: flt = lines[li].y;
+    var gn: int = .len(lines[li].glyphs);
+    if (gn == 0) {
+        return { line = li, byte_index = lines[li].byte_start, x = 0.0, y = ln_y };
+    };
+    var[mut] i: int = 0;
+    while (i < gn) {
+        var g: LayoutGlyph = lines[li].glyphs[i];
+        var mid: flt = g.x + g.w * 0.5;
+        if (x < mid) {
+            return { line = li, byte_index = g.byte_start, x = g.x, y = ln_y };
+        };
+        i = i + 1;
+    };
+    var last: LayoutGlyph = lines[li].glyphs[gn - 1];
+    return { line = li, byte_index = last.byte_end, x = last.x + last.w, y = ln_y };
+};
+
+fun[exp] selection_rects(lines[bor]: vec[LayoutLine], line_height: flt, sel[bor]: Selection): vec[Rect] = {
+    var[mut] out: vec[Rect] = {};
+    var[mut] s_byte: int = sel.start_byte;
+    var[mut] e_byte: int = sel.end_byte;
+    if (e_byte < s_byte) {
+        var tmp: int = s_byte;
+        s_byte = e_byte;
+        e_byte = tmp;
+    };
+    if (s_byte == e_byte) { return out; };
+    var n: int = .len(lines);
+    var[mut] li: int = 0;
+    while (li < n) {
+        var gn: int = .len(lines[li].glyphs);
+        var[mut] has_sel: bol = false;
+        var[mut] min_x: flt = 0.0;
+        var[mut] max_x: flt = 0.0;
+        var[mut] gi: int = 0;
+        while (gi < gn) {
+            var g: LayoutGlyph = lines[li].glyphs[gi];
+            if (g.byte_end > s_byte and g.byte_start < e_byte) {
+                if (not has_sel) {
+                    min_x = g.x;
+                    max_x = g.x + g.w;
+                    has_sel = true;
+                } else {
+                    if (g.x < min_x) { min_x = g.x; };
+                    if (g.x + g.w > max_x) { max_x = g.x + g.w; };
+                };
+            };
+            gi = gi + 1;
+        };
+        if (has_sel and max_x > min_x) {
+            out.push({ x = min_x, y = lines[li].y, w = max_x - min_x, h = line_height });
+        };
+        li = li + 1;
+    };
+    return out;
+};

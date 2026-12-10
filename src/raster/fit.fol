@@ -1,0 +1,268 @@
+// Native FreeType vector-fit monochrome rasterization with zero-clipping cell placement.
+
+con[exp] FT_LOAD_RENDER: int = 4;
+con[exp] FT_LOAD_NO_HINTING: int = 2;
+con[exp] FT_LOAD_TARGET_NORMAL: int = 0;
+con[exp] FT_LOAD_TARGET_LIGHT: int = 65536;
+con[exp] FT_LOAD_TARGET_MONO: int = 131072;
+con[exp] FT_LOAD_TARGET_LCD: int = 196608;
+con[exp] FT_LOAD_COLOR: int = 1048576;
+
+typ[exp] RasterRequest: rec = {
+    face_id: int,
+    glyph_id: int,
+    cp: int,
+    cell_span: int,
+    target_w: int,
+    target_h: int,
+    baseline: int,
+    optical_mid_y: int,
+    synthetic_bold: bol,
+    synthetic_italic: bol,
+    is_sprite: bol,
+};
+
+typ[exp] RasterResult: rec = {
+    ok: bol,
+    image: cache::RasterImage,
+    dst_x: int,
+    dst_y: int,
+    ink_w: int,
+    ink_h: int,
+    clipped_pixels: int,
+    used_vector_refit: bol,
+    used_px: int,
+};
+
+typ RawGlyphBitmap: rec = {
+    ok: bol,
+    w: int,
+    h: int,
+    left: int,
+    top: int,
+    advance_x: int,
+    bytes: vec[u8],
+};
+
+fun[] to_u32(v: int): u32 = {
+    return .narrow(v) || 0;
+};
+
+fun[] to_i32(v: int): i32 = {
+    return .narrow(v) || 0;
+};
+
+fun[exp] empty_result(tw: int, th: int): RasterResult = {
+    var w: int = .max(1, tw);
+    var h: int = .max(1, th);
+    var[mut] z: vec[u8] = {};
+    var total: int = w * h;
+    z.reserve(total);
+    var[mut] i: int = 0;
+    while (i < total) {
+        z.push(0);
+        i = i + 1;
+    };
+    return {
+        ok = false,
+        image = { kind = cache::IMG_MONO8, w = w, h = h, bytes = z },
+        dst_x = 0,
+        dst_y = 0,
+        ink_w = 0,
+        ink_h = 0,
+        clipped_pixels = 0,
+        used_vector_refit = false,
+        used_px = 0,
+    };
+};
+
+pro[] load_mono_glyph(face[bor]: ft::FtFace, gid: int, load_flags: int): RawGlyphBitmap = {
+    var err: i32 = ft::FT_Load_Glyph(face, to_u32(gid), to_i32(load_flags));
+    var err_i: int = .widen(err);
+    if (err_i != 0) {
+        return { ok = false, w = 0, h = 0, left = 0, top = 0, advance_x = 0, bytes = {} };
+    };
+    var slot: ft::FtGlyphSlot = ft::FT_Face_glyph(face);
+    var bmp: ft::FtBitmap = ft::FtGlyphSlot_bitmap([bor]slot);
+    var bw: int = .widen(ft::FtBitmap_width([bor]bmp));
+    var bh: int = .widen(ft::FtBitmap_rows([bor]bmp));
+    var pitch: int = .widen(ft::FtBitmap_pitch([bor]bmp));
+    var pmode: int = .widen(ft::FtBitmap_pixel_mode([bor]bmp));
+    var left: int = .widen(ft::FtGlyphSlot_bitmap_left([bor]slot));
+    var top: int = .widen(ft::FtGlyphSlot_bitmap_top([bor]slot));
+    var adv_v: ft::FtVector = ft::FtGlyphSlot_advance([bor]slot);
+    var adv_x: int = (ft::FtVector_x([bor]adv_v) + 32) / 64;
+
+    if (bw <= 0 or bh <= 0) {
+        return { ok = true, w = 0, h = 0, left = left, top = top, advance_x = adv_x, bytes = {} };
+    };
+    var[mut] abs_pitch: int = pitch;
+    if (abs_pitch < 0) { abs_pitch = 0 - abs_pitch; };
+    var raw: vec[u8] = ft::FtBitmap_buffer([bor]bmp, abs_pitch * bh);
+    var gray: vec[u8] = extract_gray_bitmap([bor]raw, bw, bh, pitch, pmode);
+    return { ok = true, w = bw, h = bh, left = left, top = top, advance_x = adv_x, bytes = gray };
+};
+
+pro[exp] rasterize_mono_fitted(
+    sys[mut, bor]: fontdb::FontSystem,
+    req[bor]: RasterRequest,
+    hint_flags: int,
+): RasterResult = {
+    var tw: int = .max(1, req.target_w);
+    var th: int = .max(1, req.target_h);
+    if (req.face_id < 0 or req.face_id >= .len(sys.table.metas)) {
+        return empty_result(tw, th);
+    };
+
+    var is_primary: bol = sys.table.metas[req.face_id].is_primary;
+    var is_color: bol = sys.table.metas[req.face_id].is_color;
+    var is_scalable: bol = sys.table.metas[req.face_id].is_scalable;
+    var cal_px: int = sys.table.metas[req.face_id].calib.calibrated_px;
+    var base_shift_y: int = sys.table.metas[req.face_id].calib.baseline_shift;
+    var cat: int = unicode::classify_category(req.cp);
+    var rule: constraint::ConstraintRule = constraint::rule_for(cat, is_primary, is_color, .max(1, req.cell_span));
+    var cbox: constraint::CellBox = {
+        cell_w = tw / .max(1, req.cell_span),
+        cell_h = th,
+        baseline = req.baseline + base_shift_y,
+        optical_mid_y = req.optical_mid_y,
+        span_cells = .max(1, req.cell_span),
+    };
+
+    var load_flags: int = .bit_or(FT_LOAD_RENDER, hint_flags);
+    var[mut] used_refit: bol = false;
+    var[mut] used_px: int = cal_px;
+    var[mut] raw: RawGlyphBitmap = { ok = false, w = 0, h = 0, left = 0, top = 0, advance_x = 0, bytes = {} };
+
+    var fopt: opt[ft::FtFace] = fontdb::take_ft_face([mut, bor]sys.ft_faces, req.face_id);
+    when(fopt) {
+        on(f) {
+            fontdb::apply_ft_pixel_size([bor]f, cal_px, is_scalable);
+            raw = load_mono_glyph([bor]f, req.glyph_id, load_flags);
+            if (raw.ok and raw.w > 0 and raw.h > 0) {
+                var g0: constraint::GlyphBox = {
+                    w = raw.w,
+                    h = raw.h,
+                    bearing_x = raw.left,
+                    bearing_y = raw.top,
+                };
+                var p0: constraint::PlacementPlan = constraint::solve_placement([bor]g0, [bor]cbox, [bor]rule);
+                if (p0.needs_scale and is_scalable and p0.scale < 0.995) {
+                    var[mut] fit_px: int = .max(4, .flt_to_int(.int_to_flt(cal_px) * p0.scale));
+                    fontdb::apply_ft_pixel_size([bor]f, fit_px, true);
+                    var r1: RawGlyphBitmap = load_mono_glyph([bor]f, req.glyph_id, load_flags);
+                    if (r1.ok and r1.w > 0 and r1.h > 0) {
+                        var g1: constraint::GlyphBox = {
+                            w = r1.w,
+                            h = r1.h,
+                            bearing_x = r1.left,
+                            bearing_y = r1.top,
+                        };
+                        var p1: constraint::PlacementPlan = constraint::solve_placement([bor]g1, [bor]cbox, [bor]rule);
+                        if (p1.needs_scale and fit_px > 4) {
+                            fit_px = fit_px - 1;
+                            fontdb::apply_ft_pixel_size([bor]f, fit_px, true);
+                            var r2: RawGlyphBitmap = load_mono_glyph([bor]f, req.glyph_id, load_flags);
+                            if (r2.ok and r2.w > 0 and r2.h > 0) {
+                                raw = r2;
+                            } else {
+                                raw = r1;
+                            };
+                        } else {
+                            raw = r1;
+                        };
+                        used_refit = true;
+                        used_px = fit_px;
+                    };
+                    fontdb::apply_ft_pixel_size([bor]f, cal_px, true);
+                };
+            };
+            fontdb::put_ft_face([mut, bor]sys.ft_faces, req.face_id, [mov]f);
+        }
+        * { return empty_result(tw, th); }
+    };
+
+    var[mut] canvas: vec[u8] = {};
+    var total: int = tw * th;
+    canvas.reserve(total);
+    var[mut] zi: int = 0;
+    while (zi < total) {
+        canvas.push(0);
+        zi = zi + 1;
+    };
+
+    if (not raw.ok) {
+        return {
+            ok = false,
+            image = { kind = cache::IMG_MONO8, w = tw, h = th, bytes = canvas },
+            dst_x = 0,
+            dst_y = 0,
+            ink_w = 0,
+            ink_h = 0,
+            clipped_pixels = 0,
+            used_vector_refit = used_refit,
+            used_px = used_px,
+        };
+    };
+
+    if (raw.w == 0 or raw.h == 0) {
+        return {
+            ok = true,
+            image = { kind = cache::IMG_MONO8, w = tw, h = th, bytes = canvas },
+            dst_x = 0,
+            dst_y = 0,
+            ink_w = 0,
+            ink_h = 0,
+            clipped_pixels = 0,
+            used_vector_refit = used_refit,
+            used_px = used_px,
+        };
+    };
+
+    var gfinal: constraint::GlyphBox = {
+        w = raw.w,
+        h = raw.h,
+        bearing_x = raw.left,
+        bearing_y = raw.top,
+    };
+    var plan: constraint::PlacementPlan = constraint::solve_placement([bor]gfinal, [bor]cbox, [bor]rule);
+
+    var[mut] src_w: int = raw.w;
+    var[mut] src_h: int = raw.h;
+    var[mut] pixels: vec[u8] = raw.bytes;
+
+    if (plan.out_w < src_w or plan.out_h < src_h) {
+        var dw: int = .max(1, .min(tw, plan.out_w));
+        var dh: int = .max(1, .min(th, plan.out_h));
+        pixels = downscale_mono([bor]pixels, src_w, src_h, dw, dh);
+        src_w = dw;
+        src_h = dh;
+    };
+
+    if (req.synthetic_bold) {
+        pixels = embolden_mono([bor]pixels, src_w, src_h);
+    };
+    if (req.synthetic_italic) {
+        pixels = italic_shear_mono([bor]pixels, src_w, src_h);
+    };
+
+    var[mut] dx: int = plan.dst_x;
+    var[mut] dy: int = plan.dst_y;
+    if (dx < 0) { dx = 0; };
+    if (dy < 0) { dy = 0; };
+    if (dx + src_w > tw) { dx = .max(0, tw - src_w); };
+    if (dy + src_h > th) { dy = .max(0, th - src_h); };
+
+    var clipped: int = blit_mono_into_cell([mut, bor]canvas, tw, th, [bor]pixels, src_w, src_h, dx, dy);
+    return {
+        ok = true,
+        image = { kind = cache::IMG_MONO8, w = tw, h = th, bytes = canvas },
+        dst_x = dx,
+        dst_y = dy,
+        ink_w = src_w,
+        ink_h = src_h,
+        clipped_pixels = clipped,
+        used_vector_refit = used_refit,
+        used_px = used_px,
+    };
+};

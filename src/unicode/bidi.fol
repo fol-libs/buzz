@@ -1,0 +1,189 @@
+// Lightweight UAX #9 BiDi classification, level resolution, and visual run reordering.
+
+con[exp] DIR_LTR: int = 0;
+con[exp] DIR_RTL: int = 1;
+
+con[exp] BIDI_L: int = 0;
+con[exp] BIDI_R: int = 1;
+con[exp] BIDI_AL: int = 2;
+con[exp] BIDI_EN: int = 3;
+con[exp] BIDI_AN: int = 4;
+con[exp] BIDI_WS: int = 5;
+con[exp] BIDI_ON: int = 6;
+con[exp] BIDI_NSM: int = 7;
+
+typ[exp] BidiRun: rec = {
+    start: int,
+    end_ex: int,
+    level: int,
+    dir: int,
+};
+
+fun[exp] bidi_class(cp: int): int = {
+    if (cp == 32 or cp == 9 or cp == 12 or cp == 10 or cp == 13) { return BIDI_WS; };
+    if (cp >= 48 and cp <= 57) { return BIDI_EN; };
+    if (cp >= 1632 and cp <= 1641) { return BIDI_AN; };
+    if (cp >= 1776 and cp <= 1785) { return BIDI_EN; };
+    if (is_zero_width(cp)) { return BIDI_NSM; };
+    var sc: int = detect_script(cp);
+    if (sc == SCRIPT_ARABIC) { return BIDI_AL; };
+    if (sc == SCRIPT_HEBREW) { return BIDI_R; };
+    if (sc == SCRIPT_COMMON) { return BIDI_ON; };
+    if (sc == SCRIPT_INHERITED) { return BIDI_NSM; };
+    return BIDI_L;
+};
+
+fun[exp] paragraph_dir(cps[bor]: vec[int], force_ltr: bol): int = {
+    if (force_ltr) { return DIR_LTR; };
+    var n: int = .len(cps);
+    var[mut] i: int = 0;
+    while (i < n) {
+        var cls: int = bidi_class(cps[i]);
+        if (cls == BIDI_L) { return DIR_LTR; };
+        if (cls == BIDI_R or cls == BIDI_AL) { return DIR_RTL; };
+        i = i + 1;
+    };
+    return DIR_LTR;
+};
+
+fun[exp] resolve_runs(cps[bor]: vec[int], force_ltr: bol): vec[BidiRun] = {
+    var n: int = .len(cps);
+    var[mut] runs: vec[BidiRun] = {};
+    if (n == 0) { return runs; };
+    if (force_ltr) {
+        runs.push({ start = 0, end_ex = n, level = 0, dir = DIR_LTR });
+        return runs;
+    };
+    var base_dir: int = paragraph_dir(cps, false);
+    var[mut] classes: vec[int] = {};
+    classes.reserve(n);
+    var[mut] i: int = 0;
+    while (i < n) {
+        classes.push(bidi_class(cps[i]));
+        i = i + 1;
+    };
+    // W1: NSM takes previous non-NSM type.
+    i = 0;
+    while (i < n) {
+        if (classes[i] == BIDI_NSM) {
+            if (i > 0) {
+                classes[i] = classes[i - 1];
+            } else if (base_dir == DIR_RTL) {
+                classes[i] = BIDI_R;
+            } else {
+                classes[i] = BIDI_L;
+            };
+        };
+        i = i + 1;
+    };
+    // W2/W3: AL -> R and EN after AL -> AN.
+    var[mut] last_strong: int = BIDI_L;
+    if (base_dir == DIR_RTL) { last_strong = BIDI_R; };
+    i = 0;
+    while (i < n) {
+        var c: int = classes[i];
+        if (c == BIDI_AL) {
+            last_strong = BIDI_AL;
+            classes[i] = BIDI_R;
+        } else if (c == BIDI_L or c == BIDI_R) {
+            last_strong = c;
+        } else if (c == BIDI_EN and last_strong == BIDI_AL) {
+            classes[i] = BIDI_AN;
+        };
+        i = i + 1;
+    };
+    // N1/N2: Resolve neutrals (WS/ON) between surrounding strong types.
+    i = 0;
+    while (i < n) {
+        if (classes[i] == BIDI_WS or classes[i] == BIDI_ON) {
+            var start_n: int = i;
+            while (i < n and (classes[i] == BIDI_WS or classes[i] == BIDI_ON)) {
+                i = i + 1;
+            };
+            var[mut] left_dir: int = base_dir;
+            if (start_n > 0) {
+                var lc: int = classes[start_n - 1];
+                if (lc == BIDI_R or lc == BIDI_AN) { left_dir = DIR_RTL; }
+                else { left_dir = DIR_LTR; };
+            };
+            var[mut] right_dir: int = base_dir;
+            if (i < n) {
+                var rc: int = classes[i];
+                if (rc == BIDI_R or rc == BIDI_AN) { right_dir = DIR_RTL; }
+                else { right_dir = DIR_LTR; };
+            };
+            var[mut] resolved: int = BIDI_L;
+            if (left_dir == right_dir) {
+                if (left_dir == DIR_RTL) { resolved = BIDI_R; };
+            } else {
+                if (base_dir == DIR_RTL) { resolved = BIDI_R; };
+            };
+            var[mut] k: int = start_n;
+            while (k < i) {
+                classes[k] = resolved;
+                k = k + 1;
+            };
+        } else {
+            i = i + 1;
+        };
+    };
+    // I1/I2: Assign embedding levels.
+    var[mut] levels: vec[int] = {};
+    levels.reserve(n);
+    i = 0;
+    while (i < n) {
+        var c: int = classes[i];
+        var[mut] lv: int = base_dir;
+        if (base_dir == DIR_LTR) {
+            if (c == BIDI_R) { lv = 1; }
+            else if (c == BIDI_AN) { lv = 2; }
+            else { lv = 0; };
+        } else {
+            if (c == BIDI_L or c == BIDI_EN or c == BIDI_AN) { lv = 2; }
+            else { lv = 1; };
+        };
+        levels.push(lv);
+        i = i + 1;
+    };
+    // Group maximal contiguous runs with equal level.
+    i = 0;
+    var[mut] max_level: int = 0;
+    while (i < n) {
+        var lv: int = levels[i];
+        if (lv > max_level) { max_level = lv; };
+        var r_start: int = i;
+        while (i < n and levels[i] == lv) {
+            i = i + 1;
+        };
+        var[mut] r_dir: int = DIR_LTR;
+        if (lv % 2 == 1) { r_dir = DIR_RTL; };
+        runs.push({ start = r_start, end_ex = i, level = lv, dir = r_dir });
+    };
+    // L2: Reverse contiguous sequences of runs with level >= cur_level.
+    var[mut] cur_lv: int = max_level;
+    var rcount: int = .len(runs);
+    while (cur_lv >= 1) {
+        var[mut] idx: int = 0;
+        while (idx < rcount) {
+            if (runs[idx].level >= cur_lv) {
+                var seg_start: int = idx;
+                while (idx < rcount and runs[idx].level >= cur_lv) {
+                    idx = idx + 1;
+                };
+                var[mut] lo: int = seg_start;
+                var[mut] hi: int = idx - 1;
+                while (lo < hi) {
+                    var tmp: BidiRun = runs[lo];
+                    runs[lo] = runs[hi];
+                    runs[hi] = tmp;
+                    lo = lo + 1;
+                    hi = hi - 1;
+                };
+            } else {
+                idx = idx + 1;
+            };
+        };
+        cur_lv = cur_lv - 1;
+    };
+    return runs;
+};

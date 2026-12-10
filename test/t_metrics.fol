@@ -1,0 +1,80 @@
+// Pure-FOL unit tests for buzz::metrics and FaceCalibration.
+
+pro[] run_metrics(): int = {
+    var[mut] bad: int = 0;
+
+    bad = bad + expect_ok("metrics", "pt_to_px 13pt@96dpi == 17", metrics::pt_to_px(13.0, 96.0) == 17);
+
+    var fm: metrics::FontMetrics = {
+        px_size = 17,
+        units_per_em = 1000,
+        ascender = 14,
+        descender = 0 - 4,
+        line_height = 18,
+        advance = 10,
+        cap_height = 12,
+        x_height = 9,
+        underline_pos = 0 - 2,
+        underline_thickness = 1,
+        strikeout_pos = 5,
+        strikeout_thickness = 1,
+    };
+    var mod: metrics::ModifyFont = metrics::default_modify();
+    var cell: metrics::CellMetrics = metrics::compute_cell_metrics([bor]fm, [bor]mod);
+    bad = bad + expect_ok("metrics", "cell 10x18 baseline 14", cell.cell_w == 10 and cell.cell_h == 18 and cell.baseline == 14);
+    bad = bad + expect_ok("metrics", "optical mid y == 9", cell.optical_mid_y == 9);
+
+    var nerd_probe: metrics::FallbackProbe = {
+        primary_px = 17,
+        units_per_em = 2048,
+        ascender = 15,
+        descender = 0 - 3,
+        line_height = 18,
+        cap_height = 14,
+        rep_advance = 17,
+        rep_width = 17,
+        is_scalable = true,
+        is_color = false,
+    };
+    var nerd_cal: metrics::FaceCalibration = metrics::calibrate_face(
+        metrics::CALIB_NERD_ICON, [bor]cell, [bor]nerd_probe
+    );
+    bad = bad + expect_ok("metrics", "nerd icon calibrated_px == 10", nerd_cal.calibrated_px == 10);
+    bad = bad + expect_ok("metrics", "nerd icon scale < 0.65", nerd_cal.scale_ratio > 0.55 and nerd_cal.scale_ratio < 0.65);
+
+    var sym_probe: metrics::FallbackProbe = {
+        primary_px = 17,
+        units_per_em = 2048,
+        ascender = 16,
+        descender = 0 - 4,
+        line_height = 20,
+        cap_height = 13,
+        rep_advance = 16,
+        rep_width = 16,
+        is_scalable = true,
+        is_color = false,
+    };
+    var sym_cal: metrics::FaceCalibration = metrics::calibrate_face(
+        metrics::CALIB_SYMBOL, [bor]cell, [bor]sym_probe
+    );
+    bad = bad + expect_ok("metrics", "symbol calibrated_px harmonized", sym_cal.calibrated_px >= 9 and sym_cal.calibrated_px <= 12);
+
+    var cjk_probe: metrics::FallbackProbe = {
+        primary_px = 17,
+        units_per_em = 1000,
+        ascender = 15,
+        descender = 0 - 3,
+        line_height = 18,
+        cap_height = 14,
+        rep_advance = 17,
+        rep_width = 17,
+        is_scalable = true,
+        is_color = false,
+    };
+    var cjk_cal: metrics::FaceCalibration = metrics::calibrate_face(
+        metrics::CALIB_CJK, [bor]cell, [bor]cjk_probe
+    );
+    bad = bad + expect_ok("metrics", "cjk calibrated_px <= 18", cjk_cal.calibrated_px >= 16 and cjk_cal.calibrated_px <= 18);
+
+    return bad;
+};

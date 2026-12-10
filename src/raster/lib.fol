@@ -1,0 +1,103 @@
+// Unified glyph rasterizer dispatching analytical sprites, color emoji, LCD, and vector-fit monochrome.
+
+use ft: pkg = {"ft"};
+use unicode: loc = {"../unicode"};
+use constraint: loc = {"../constraint"};
+use sprites: loc = {"../sprites"};
+use cache: loc = {"../cache"};
+use fontdb: loc = {"../fontdb"};
+
+con[exp] HINT_NONE: int = 0;
+con[exp] HINT_LIGHT: int = 1;
+con[exp] HINT_NORMAL: int = 2;
+con[exp] HINT_MONO: int = 3;
+
+typ[exp] RasterConfig: rec = {
+    lcd_mode: bol,
+    hint_mode: int,
+    stem_darkening: bol,
+};
+
+fun[exp] default_config(): RasterConfig = {
+    return {
+        lcd_mode = false,
+        hint_mode = HINT_LIGHT,
+        stem_darkening = true,
+    };
+};
+
+fun[] hint_flags_for(hint_mode: int): int = {
+    when(hint_mode) {
+        is(HINT_NONE) { return FT_LOAD_NO_HINTING; }
+        is(HINT_LIGHT) { return FT_LOAD_TARGET_LIGHT; }
+        is(HINT_MONO) { return FT_LOAD_TARGET_MONO; }
+        * { return FT_LOAD_TARGET_NORMAL; }
+    };
+};
+
+pro[exp] rasterize_glyph(
+    sys[mut, bor]: fontdb::FontSystem,
+    cfg[bor]: RasterConfig,
+    req[bor]: RasterRequest,
+): RasterResult = {
+    var tw: int = .max(1, req.target_w);
+    var th: int = .max(1, req.target_h);
+
+    if (req.is_sprite or sprites::sprite_has(req.cp)) {
+        var bytes: vec[u8] = sprites::sprite_rasterize_u8(req.cp, tw, th);
+        return {
+            ok = true,
+            image = { kind = cache::IMG_MONO8, w = tw, h = th, bytes = bytes },
+            dst_x = 0,
+            dst_y = 0,
+            ink_w = tw,
+            ink_h = th,
+            clipped_pixels = 0,
+            used_vector_refit = false,
+            used_px = sys.primary_px,
+        };
+    };
+
+    if (req.face_id < 0 or req.face_id >= .len(sys.table.metas)) {
+        return empty_result(tw, th);
+    };
+
+    if (sys.table.metas[req.face_id].is_color) {
+        return rasterize_color_emoji(sys, req);
+    };
+
+    if (cfg.lcd_mode) {
+        return rasterize_lcd_subpixel(sys, req);
+    };
+
+    var hflags: int = hint_flags_for(cfg.hint_mode);
+    return rasterize_mono_fitted(sys, req, hflags);
+};
+
+pro[exp] rasterize_cell_cp(
+    sys[mut, bor]: fontdb::FontSystem,
+    cfg[bor]: RasterConfig,
+    face_id: int,
+    glyph_id: int,
+    cp: int,
+    cell_span: int,
+    synthetic_bold: bol,
+    synthetic_italic: bol,
+    is_sprite: bol,
+): RasterResult = {
+    var sp: int = .max(1, cell_span);
+    var req: RasterRequest = {
+        face_id = face_id,
+        glyph_id = glyph_id,
+        cp = cp,
+        cell_span = sp,
+        target_w = sys.cell.cell_w * sp,
+        target_h = sys.cell.cell_h,
+        baseline = sys.cell.baseline,
+        optical_mid_y = sys.cell.optical_mid_y,
+        synthetic_bold = synthetic_bold,
+        synthetic_italic = synthetic_italic,
+        is_sprite = is_sprite,
+    };
+    return rasterize_glyph(sys, cfg, [bor]req);
+};

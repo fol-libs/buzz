@@ -1,0 +1,224 @@
+// Dynamic FacePool managing FreeType2 faces, HarfBuzz fonts, and O(1) linear-safe slot access.
+
+con FT_FACE_FLAG_SCALABLE: int = 1;
+con FT_FACE_FLAG_FIXED_WIDTH: int = 4;
+con FT_FACE_FLAG_COLOR: int = 16384;
+
+pro[exp] take_ft_face(faces[mut, bor]: vec[ft::FtFace], id: int): opt[ft::FtFace] = {
+    var last: int = .len(faces) - 1;
+    if (id < 0 or id > last) { return nil; };
+    if (id != last) { faces.swap(id, last); };
+    return faces.pop();
+};
+
+pro[exp] put_ft_face(faces[mut, bor]: vec[ft::FtFace], id: int, face: ft::FtFace): non = {
+    var last: int = .len(faces);
+    faces.push([mov]face);
+    if (id != last) { faces.swap(id, last); };
+    return;
+};
+
+pro[exp] take_hb_font(hfonts[mut, bor]: vec[hb::HbFont], id: int): opt[hb::HbFont] = {
+    var last: int = .len(hfonts) - 1;
+    if (id < 0 or id > last) { return nil; };
+    if (id != last) { hfonts.swap(id, last); };
+    return hfonts.pop();
+};
+
+pro[exp] put_hb_font(hfonts[mut, bor]: vec[hb::HbFont], id: int, hfont: hb::HbFont): non = {
+    var last: int = .len(hfonts);
+    hfonts.push([mov]hfont);
+    if (id != last) { hfonts.swap(id, last); };
+    return;
+};
+
+fun[exp] find_loaded(t[bor]: FaceTable, path: str, face_index: int, calib_kind: int): int = {
+    var n: int = .len(t.metas);
+    var[mut] i: int = 0;
+    while (i < n) {
+        if (t.metas[i].path == path and t.metas[i].face_index == face_index and t.metas[i].calib_kind == calib_kind) {
+            return i;
+        };
+        i = i + 1;
+    };
+    return 0 - 1;
+};
+
+pro[exp] open_face(sys[mut, bor]: FontSystem, m[bor]: FontMatch, is_primary: bol, calib_kind: int): int = {
+    if (not m.ok or .len(m.path) == 0) { return 0 - 1; };
+    var existing: int = find_loaded([bor]sys.table, [cln]m.path, m.face_index, calib_kind);
+    if (existing >= 0) { return existing; };
+
+    var fpath: str = [cln]m.path;
+    var face: ft::FtFace = ft::FT_New_Face([bor]sys.ft_lib, [bor]fpath, m.face_index) || on(_e) {
+        return 0 - 1;
+    };
+    var fflags: int = ft::FT_Face_face_flags([bor]face);
+    var is_scalable: bol = .bit_and(fflags, FT_FACE_FLAG_SCALABLE) != 0;
+    var is_color: bol = m.is_color or (.bit_and(fflags, FT_FACE_FLAG_COLOR) != 0);
+    var is_mono: bol = m.spacing >= FC_SPACING_MONO or (.bit_and(fflags, FT_FACE_FLAG_FIXED_WIDTH) != 0);
+    if (is_color) {
+        var _pal: i32 = ft::FT_Palette_Select([bor]face, 0);
+    };
+
+    var fam: str = ft::FT_Face_family_name([bor]face);
+    var sty: str = ft::FT_Face_style_name([bor]face);
+    var ps_raw: str = ft::FT_Get_Postscript_Name([bor]face);
+    var[mut] ps: str = ps_raw;
+    if (.len(ps) == 0) { ps = [cln]m.postscript_name; };
+
+    var ppx: int = sys.primary_px;
+    var cm_copy: metrics::CellMetrics = sys.cell;
+    var cal: metrics::FaceCalibration = compute_slot_calibration([bor]face, ppx, [bor]cm_copy, calib_kind, is_scalable, is_color);
+
+    var blob: hb::HbBlob = hb::hb_blob_create_from_file([bor]fpath);
+    var hface: hb::HbFace = hb::hb_face_create([bor]blob, to_u32(m.face_index));
+    var hfont: hb::HbFont = hb::hb_font_create([bor]hface);
+    sync_hb_size([bor]hfont, cal.calibrated_px);
+
+    var id: int = .len(sys.table.metas);
+    var meta: FaceMeta = {
+        id = id,
+        path = fpath,
+        face_index = m.face_index,
+        family = fam,
+        style_name = sty,
+        postscript_name = ps,
+        weight = m.weight,
+        italic = m.slant != 0,
+        is_primary = is_primary,
+        is_color = is_color,
+        is_scalable = is_scalable,
+        is_monospace = is_mono,
+        calib_kind = calib_kind,
+        calib = cal,
+    };
+    sys.table.metas.push(meta);
+    sys.ft_faces.push([mov]face);
+    sys.hb_blobs.push([mov]blob);
+    sys.hb_faces.push([mov]hface);
+    sys.hb_fonts.push([mov]hfont);
+    return id;
+};
+
+pro[exp] measure_face_at(faces[mut, bor]: vec[ft::FtFace], id: int, px: int, is_scalable: bol): metrics::FontMetrics = {
+    var fopt: opt[ft::FtFace] = take_ft_face(faces, id);
+    when(fopt) {
+        on(f) {
+            var fm: metrics::FontMetrics = measure_primary_metrics([bor]f, px, is_scalable);
+            put_ft_face(faces, id, [mov]f);
+            return fm;
+        }
+        * {
+            return {
+                px_size = px,
+                units_per_em = 1000,
+                ascender = px,
+                descender = 0,
+                line_height = px,
+                advance = .max(1, (px * 6) / 10),
+                cap_height = (px * 7) / 10,
+                x_height = px / 2,
+                underline_pos = 0 - 1,
+                underline_thickness = 1,
+                strikeout_pos = px / 3,
+                strikeout_thickness = 1,
+            };
+        }
+    };
+};
+
+pro[] recalib_one_ft(
+    faces[mut, bor]: vec[ft::FtFace],
+    id: int,
+    ppx: int,
+    cm[bor]: metrics::CellMetrics,
+    ck: int,
+    sc: bol,
+    col: bol,
+): metrics::FaceCalibration = {
+    var fopt: opt[ft::FtFace] = take_ft_face(faces, id);
+    when(fopt) {
+        on(f) {
+            var cal: metrics::FaceCalibration = compute_slot_calibration([bor]f, ppx, cm, ck, sc, col);
+            put_ft_face(faces, id, [mov]f);
+            return cal;
+        }
+        * { return metrics::identity(ppx, cm); }
+    };
+};
+
+pro[] sync_hb_at(hfonts[mut, bor]: vec[hb::HbFont], id: int, px: int): non = {
+    var hopt: opt[hb::HbFont] = take_hb_font(hfonts, id);
+    when(hopt) {
+        on(hf) {
+            sync_hb_size([bor]hf, px);
+            put_hb_font(hfonts, id, [mov]hf);
+        }
+        * { }
+    };
+    return;
+};
+
+pro[exp] recalibrate_all(sys[mut, bor]: FontSystem): non = {
+    var ppx: int = sys.primary_px;
+    var cm_copy: metrics::CellMetrics = sys.cell;
+    var n: int = .len(sys.table.metas);
+    var[mut] i: int = 0;
+    while (i < n) {
+        var ck: int = sys.table.metas[i].calib_kind;
+        var sc: bol = sys.table.metas[i].is_scalable;
+        var col: bol = sys.table.metas[i].is_color;
+        var cal: metrics::FaceCalibration = recalib_one_ft([mut, bor]sys.ft_faces, i, ppx, [bor]cm_copy, ck, sc, col);
+        var cal_px: int = cal.calibrated_px;
+        sys.table.metas[i].calib = cal;
+        sync_hb_at([mut, bor]sys.hb_fonts, i, cal_px);
+        i = i + 1;
+    };
+    sys.table.generation = sys.table.generation + 1;
+    return;
+};
+
+pro[exp] face_has_cp(faces[mut, bor]: vec[ft::FtFace], face_id: int, cp: int): u32 = {
+    var fopt: opt[ft::FtFace] = take_ft_face(faces, face_id);
+    when(fopt) {
+        on(f) {
+            var gid: u32 = ft::FT_Get_Char_Index([bor]f, to_u64(cp));
+            put_ft_face(faces, face_id, [mov]f);
+            return gid;
+        }
+        * { return 0; }
+    };
+};
+
+pro[exp] destroy_hb_fonts(hfo[mut, bor]: vec[hb::HbFont]): non = {
+    while (.len(hfo) > 0) {
+        var x: opt[hb::HbFont] = hfo.pop();
+        when(x) { on(h) { hb::hb_font_destroy([bor]h); } * { } };
+    };
+    return;
+};
+
+pro[exp] destroy_hb_faces(hfa[mut, bor]: vec[hb::HbFace]): non = {
+    while (.len(hfa) > 0) {
+        var x: opt[hb::HbFace] = hfa.pop();
+        when(x) { on(h) { hb::hb_face_destroy([bor]h); } * { } };
+    };
+    return;
+};
+
+pro[exp] destroy_hb_blobs(hbl[mut, bor]: vec[hb::HbBlob]): non = {
+    while (.len(hbl) > 0) {
+        var x: opt[hb::HbBlob] = hbl.pop();
+        when(x) { on(h) { hb::hb_blob_destroy([bor]h); } * { } };
+    };
+    return;
+};
+
+pro[exp] destroy_ft_faces(ftf[mut, bor]: vec[ft::FtFace]): non = {
+    while (.len(ftf) > 0) {
+        var x: opt[ft::FtFace] = ftf.pop();
+        when(x) { on(h) { var _r: i32 = ft::FT_Done_Face([bor]h); } * { } };
+    };
+    return;
+};

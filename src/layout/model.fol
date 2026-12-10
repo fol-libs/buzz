@@ -1,0 +1,123 @@
+// Core data model for multi-line rich text layout (TextBuffer, Attrs, Metrics, LayoutLine).
+
+use std: pkg = {"std"};
+
+con[exp] WRAP_NONE: int = 0;
+con[exp] WRAP_WORD: int = 1;
+con[exp] WRAP_GLYPH: int = 2;
+
+con[exp] ALIGN_LEFT: int = 0;
+con[exp] ALIGN_CENTER: int = 1;
+con[exp] ALIGN_RIGHT: int = 2;
+
+typ[exp] Metrics: rec = {
+    font_size: flt,
+    line_height: flt,
+};
+
+typ[exp] Attrs: rec = {
+    family: str,
+    weight: int,
+    italic: bol,
+    underline: bol,
+    color_rgba: int,
+};
+
+typ[exp] TextSpan: rec = {
+    text: str,
+    attrs: Attrs,
+};
+
+typ[exp] ShapedInputGlyph: rec = {
+    glyph_id: int,
+    face_id: int,
+    cp: int,
+    byte_start: int,
+    byte_end: int,
+    span_idx: int,
+    x_advance: flt,
+    x_offset: flt,
+    y_offset: flt,
+    break_kind: int,
+};
+
+typ[exp] LayoutGlyph: rec = {
+    glyph_id: int,
+    face_id: int,
+    cp: int,
+    byte_start: int,
+    byte_end: int,
+    span_idx: int,
+    x: flt,
+    y: flt,
+    w: flt,
+    h: flt,
+    x_offset: flt,
+    y_offset: flt,
+    color_rgba: int,
+};
+
+typ[exp] LayoutLine: rec = {
+    line_index: int,
+    byte_start: int,
+    byte_end: int,
+    y: flt,
+    width: flt,
+    glyphs: vec[LayoutGlyph],
+};
+
+typ[exp] TextBuffer: rec = {
+    metrics: Metrics,
+    max_w: flt,
+    max_h: flt,
+    wrap: int,
+    align: int,
+    spans: vec[TextSpan],
+};
+
+fun[exp] default_attrs(): Attrs = {
+    return {
+        family = "",
+        weight = 400,
+        italic = false,
+        underline = false,
+        color_rgba = 4294967295,
+    };
+};
+
+fun[exp] new_buffer(font_size: flt, line_height: flt): TextBuffer = {
+    return {
+        metrics = { font_size = font_size, line_height = line_height },
+        max_w = 0.0,
+        max_h = 0.0,
+        wrap = WRAP_WORD,
+        align = ALIGN_LEFT,
+        spans = {},
+    };
+};
+
+pro[exp] set_size(buf[mut, bor]: TextBuffer, max_w: flt, max_h: flt): non = {
+    buf.max_w = max_w;
+    buf.max_h = max_h;
+    return;
+};
+
+pro[exp] set_wrap(buf[mut, bor]: TextBuffer, wrap: int): non = {
+    buf.wrap = wrap;
+    return;
+};
+
+pro[exp] set_align(buf[mut, bor]: TextBuffer, align: int): non = {
+    buf.align = align;
+    return;
+};
+
+pro[exp] set_text(buf[mut, bor]: TextBuffer, text: str, attrs: Attrs): non = {
+    buf.spans = { { text = text, attrs = attrs } };
+    return;
+};
+
+pro[exp] set_rich_text(buf[mut, bor]: TextBuffer, spans: vec[TextSpan]): non = {
+    buf.spans = spans;
+    return;
+};

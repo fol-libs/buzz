@@ -1,0 +1,5 @@
+// buzz CLI entry point.
+
+pro[] main(): int = {
+    return cli::run();
+};

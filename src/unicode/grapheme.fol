@@ -1,0 +1,128 @@
+// UAX #29 Extended Grapheme Cluster segmentation state machine.
+
+con[exp] GB_OTHER: int = 0;
+con[exp] GB_CR: int = 1;
+con[exp] GB_LF: int = 2;
+con[exp] GB_CONTROL: int = 3;
+con[exp] GB_EXTEND: int = 4;
+con[exp] GB_ZWJ: int = 5;
+con[exp] GB_RI: int = 6;
+con[exp] GB_PREPEND: int = 7;
+con[exp] GB_SPACING_MARK: int = 8;
+con[exp] GB_L: int = 9;
+con[exp] GB_V: int = 10;
+con[exp] GB_T: int = 11;
+con[exp] GB_LV: int = 12;
+con[exp] GB_LVT: int = 13;
+con[exp] GB_EXTPICT: int = 14;
+con[exp] GB_KITTY: int = 15;
+
+typ[exp] ClusterSpan: rec = {
+    start: int,
+    end_ex: int,
+};
+
+fun[exp] gb_class(cp: int): int = {
+    if (cp == 1109742) { return GB_KITTY; };
+    if (cp == 13) { return GB_CR; };
+    if (cp == 10) { return GB_LF; };
+    if (cp == 8205) { return GB_ZWJ; };
+    if (is_regional_indicator(cp)) { return GB_RI; };
+    if (is_skin_tone(cp)) { return GB_EXTEND; };
+    if (cp == 65038 or cp == 65039) { return GB_EXTEND; };
+    if (cp == 8419) { return GB_EXTEND; };
+    if (cp >= 917536 and cp <= 917631) { return GB_EXTEND; };
+    if (cp < 32 or (cp >= 127 and cp < 160) or cp == 173) { return GB_CONTROL; };
+    if (cp == 8203 or cp == 8204) { return GB_EXTEND; };
+    if (cp >= 8234 and cp <= 8238) { return GB_CONTROL; };
+    if (cp >= 8288 and cp <= 8303) { return GB_CONTROL; };
+    if (cp == 65279) { return GB_CONTROL; };
+    if (cp >= 1536 and cp <= 1541) { return GB_PREPEND; };
+    if (cp >= 4352 and cp <= 4447) { return GB_L; };
+    if (cp >= 43360 and cp <= 43388) { return GB_L; };
+    if (cp >= 4448 and cp <= 4519) { return GB_V; };
+    if (cp >= 55216 and cp <= 55238) { return GB_V; };
+    if (cp >= 4520 and cp <= 4607) { return GB_T; };
+    if (cp >= 55243 and cp <= 55291) { return GB_T; };
+    if (cp >= 44032 and cp <= 55203) {
+        if ((cp - 44032) % 28 == 0) { return GB_LV; };
+        return GB_LVT;
+    };
+    if (cp == 2307 or (cp >= 2363 and cp <= 2368) or (cp >= 2377 and cp <= 2380)) {
+        return GB_SPACING_MARK;
+    };
+    if (is_zero_width(cp)) { return GB_EXTEND; };
+    if (is_extended_pictographic(cp)) { return GB_EXTPICT; };
+    return GB_OTHER;
+};
+
+fun[exp] next_cluster(cps[bor]: vec[int], start: int): ClusterSpan = {
+    var n: int = .len(cps);
+    if (start >= n) { return { start = n, end_ex = n }; };
+    var[mut] i: int = start;
+    var[mut] prev: int = gb_class(cps[i]);
+    var[mut] extpict_chain: bol = prev == GB_EXTPICT;
+    var[mut] extpict_zwj: bol = false;
+    var[mut] ri_count: int = 0;
+    if (prev == GB_RI) { ri_count = 1; };
+    i = i + 1;
+    while (i < n) {
+        var cur: int = gb_class(cps[i]);
+        var[mut] keep: bol = false;
+        if (prev == GB_CR and cur == GB_LF) {
+            keep = true;
+        } else if (prev == GB_CR or prev == GB_LF or prev == GB_CONTROL) {
+            keep = false;
+        } else if (cur == GB_CR or cur == GB_LF or cur == GB_CONTROL) {
+            keep = false;
+        } else if (prev == GB_KITTY and cur == GB_EXTEND) {
+            keep = true;
+        } else if (prev == GB_L and (cur == GB_L or cur == GB_V or cur == GB_LV or cur == GB_LVT)) {
+            keep = true;
+        } else if ((prev == GB_LV or prev == GB_V) and (cur == GB_V or cur == GB_T)) {
+            keep = true;
+        } else if ((prev == GB_LVT or prev == GB_T) and cur == GB_T) {
+            keep = true;
+        } else if (cur == GB_EXTEND or cur == GB_ZWJ or cur == GB_SPACING_MARK) {
+            keep = true;
+        } else if (prev == GB_PREPEND) {
+            keep = true;
+        } else if (extpict_zwj and cur == GB_EXTPICT) {
+            keep = true;
+        } else if (prev == GB_RI and cur == GB_RI and (ri_count % 2 == 1)) {
+            keep = true;
+        };
+        if (not keep) { break; };
+        if (cur == GB_ZWJ and extpict_chain) {
+            extpict_zwj = true;
+        } else if (cur == GB_EXTEND and extpict_chain) {
+            extpict_zwj = false;
+        } else if (cur == GB_EXTPICT) {
+            extpict_chain = true;
+            extpict_zwj = false;
+        } else {
+            extpict_chain = false;
+            extpict_zwj = false;
+        };
+        if (cur == GB_RI) {
+            ri_count = ri_count + 1;
+        } else {
+            ri_count = 0;
+        };
+        prev = cur;
+        i = i + 1;
+    };
+    return { start = start, end_ex = i };
+};
+
+fun[exp] segment_clusters(cps[bor]: vec[int]): vec[ClusterSpan] = {
+    var n: int = .len(cps);
+    var[mut] out: vec[ClusterSpan] = {};
+    var[mut] pos: int = 0;
+    while (pos < n) {
+        var span: ClusterSpan = next_cluster(cps, pos);
+        out.push(span);
+        pos = span.end_ex;
+    };
+    return out;
+};

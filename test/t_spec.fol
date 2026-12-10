@@ -1,0 +1,56 @@
+// Pure-FOL unit tests for buzz::spec (FontSpec, symbol_map, narrow_symbols, features, axes).
+
+pro[] run_spec(): int = {
+    var[mut] bad: int = 0;
+
+    var plain: spec::FontSpec = spec::parse_font_spec("IBM Plex Mono");
+    bad = bad + expect_ok("spec", "plain family", plain.family == "IBM Plex Mono" and plain.weight == 400);
+
+    var rich: spec::FontSpec = spec::parse_font_spec(
+        "family=\"JetBrains Mono\" weight=bold slant=italic features=+liga,-calt,Goku:+ss01 axes=wght=550,wdth=100"
+    );
+    bad = bad + expect_ok("spec", "kv family", rich.family == "JetBrains Mono");
+    bad = bad + expect_ok("spec", "kv weight bold", rich.weight == spec::WEIGHT_BOLD);
+    bad = bad + expect_ok("spec", "kv slant italic", rich.slant == spec::SLANT_ITALIC);
+    bad = bad + expect_ok("spec", "kv features count", .len(rich.features) == 3);
+    bad = bad + expect_ok("spec", "kv axes count", .len(rich.axes) == 2);
+
+    var goku_feats: vec[spec::FeatureTag] = spec::features_for_ps([bor]rich.features, "Goku");
+    var other_feats: vec[spec::FeatureTag] = spec::features_for_ps([bor]rich.features, "Other");
+    bad = bad + expect_ok("spec", "ps-scoped features Goku", .len(goku_feats) == 3);
+    bad = bad + expect_ok("spec", "ps-scoped features Other", .len(other_feats) == 2);
+    bad = bad + expect_ok("spec", "tag_to_u32 liga", spec::tag_to_u32("liga") == 1818847073);
+
+    var[mut] smap: vec[spec::SymbolMapEntry] = {};
+    var e1: opt[spec::SymbolMapEntry] = spec::parse_symbol_map_line("U+EA60-U+EBBC = codicon");
+    when(e1) {
+        on(v) { smap.push(v); }
+        * { }
+    };
+    var hit: opt[str] = spec::lookup_symbol_map([bor]smap, 60000);
+    var[mut] hit_ok: bol = false;
+    when(hit) {
+        on(fam) { hit_ok = fam == "codicon"; }
+        * { }
+    };
+    bad = bad + expect_ok("spec", "symbol_map lookup hit", hit_ok);
+    var miss: opt[str] = spec::lookup_symbol_map([bor]smap, 65);
+    var[mut] miss_ok: bol = true;
+    when(miss) {
+        on(_f) { miss_ok = false; }
+        * { }
+    };
+    bad = bad + expect_ok("spec", "symbol_map lookup miss", miss_ok);
+
+    var[mut] nmap: vec[spec::NarrowSymbolEntry] = {};
+    var n1: opt[spec::NarrowSymbolEntry] = spec::parse_narrow_symbol_line("U+E0A0-U+E0A3,U+2744 = 2");
+    when(n1) {
+        on(v) { nmap.push(v); }
+        * { }
+    };
+    bad = bad + expect_ok("spec", "narrow_symbols range hit", spec::lookup_narrow_cells([bor]nmap, 57505) == 2);
+    bad = bad + expect_ok("spec", "narrow_symbols single hit", spec::lookup_narrow_cells([bor]nmap, 10052) == 2);
+    bad = bad + expect_ok("spec", "narrow_symbols miss", spec::lookup_narrow_cells([bor]nmap, 65) == 0);
+
+    return bad;
+};

@@ -1,0 +1,198 @@
+// Unified renderer-agnostic GlyphCache with O(1) hash lookup, LRU eviction, and AtlasPacker.
+
+use std: pkg = {"std"};
+
+con[exp] IMG_NONE: int = 0;
+con[exp] IMG_MONO8: int = 1;
+con[exp] IMG_COLOR_RGBA: int = 2;
+con[exp] IMG_LCD_RGB: int = 3;
+
+con BUCKET_COUNT: int = 1024;
+
+typ[exp] GlyphKey: rec = {
+    face_id: int,
+    glyph_id: int,
+    style: int,
+    px_size: int,
+    width_cells: int,
+    subpixel_x: int,
+};
+
+typ[exp] RasterImage: rec = {
+    kind: int,
+    w: int,
+    h: int,
+    bytes: vec[u8],
+};
+
+typ[exp] CachedGlyph: rec = {
+    key: GlyphKey,
+    kind: int,
+    w: int,
+    h: int,
+    atlas_x: int,
+    atlas_y: int,
+    last_use: int,
+    alive: bol,
+    bytes: vec[u8],
+};
+
+typ[exp] GlyphCache: rec = {
+    entries: vec[CachedGlyph],
+    buckets: vec[vec[int]],
+    max_entries: int,
+    live_count: int,
+    clock: int,
+    generation: int,
+    packer: AtlasPacker,
+};
+
+fun[exp] key_eq(a[bor]: GlyphKey, b[bor]: GlyphKey): bol = {
+    return a.face_id == b.face_id
+    and a.glyph_id == b.glyph_id
+    and a.style == b.style
+    and a.px_size == b.px_size
+    and a.width_cells == b.width_cells
+    and a.subpixel_x == b.subpixel_x;
+};
+
+fun[exp] key_hash(k[bor]: GlyphKey): int = {
+    var[mut] h: int = 2166136261;
+    h = .wrapping_mul(.bit_xor(h, k.face_id), 16777619);
+    h = .wrapping_mul(.bit_xor(h, k.glyph_id), 16777619);
+    h = .wrapping_mul(.bit_xor(h, k.style), 16777619);
+    h = .wrapping_mul(.bit_xor(h, k.px_size), 16777619);
+    h = .wrapping_mul(.bit_xor(h, k.width_cells), 16777619);
+    h = .wrapping_mul(.bit_xor(h, k.subpixel_x), 16777619);
+    return .bit_and(h, BUCKET_COUNT - 1);
+};
+
+fun[] empty_buckets(): vec[vec[int]] = {
+    var[mut] b: vec[vec[int]] = {};
+    b.reserve(BUCKET_COUNT);
+    var[mut] i: int = 0;
+    while (i < BUCKET_COUNT) {
+        var slot: vec[int] = {};
+        b.push(slot);
+        i = i + 1;
+    };
+    return b;
+};
+
+fun[exp] new_cache(max_entries: int, atlas_size: int): GlyphCache = {
+    return {
+        entries = {},
+        buckets = empty_buckets(),
+        max_entries = .max(16, max_entries),
+        live_count = 0,
+        clock = 0,
+        generation = 1,
+        packer = new_packer(atlas_size, atlas_size, atlas_size),
+    };
+};
+
+pro[exp] clear(c[mut, bor]: GlyphCache): non = {
+    c.entries = {};
+    c.buckets = empty_buckets();
+    c.live_count = 0;
+    c.generation = c.generation + 1;
+    reset_all([mut, bor]c.packer);
+    return;
+};
+
+pro[exp] lookup(c[mut, bor]: GlyphCache, k[bor]: GlyphKey): opt[int] = {
+    var b: int = key_hash(k);
+    var n: int = .len(c.buckets[b]);
+    var[mut] i: int = 0;
+    while (i < n) {
+        var idx: int = c.buckets[b][i];
+        if (c.entries[idx].alive and key_eq([bor]c.entries[idx].key, k)) {
+            c.clock = c.clock + 1;
+            c.entries[idx].last_use = c.clock;
+            return idx;
+        };
+        i = i + 1;
+    };
+    return nil;
+};
+
+pro[] evict_oldest(c[mut, bor]: GlyphCache): non = {
+    var n: int = .len(c.entries);
+    var[mut] oldest_idx: int = 0 - 1;
+    var[mut] oldest_ts: int = 9223372036854775807;
+    var[mut] i: int = 0;
+    while (i < n) {
+        if (c.entries[i].alive and c.entries[i].last_use < oldest_ts) {
+            oldest_ts = c.entries[i].last_use;
+            oldest_idx = i;
+        };
+        i = i + 1;
+    };
+    if (oldest_idx >= 0) {
+        c.entries[oldest_idx].alive = false;
+        c.entries[oldest_idx].bytes = {};
+        c.live_count = c.live_count - 1;
+    };
+    return;
+};
+
+pro[exp] insert(c[mut, bor]: GlyphCache, k[bor]: GlyphKey, img[bor]: RasterImage): int = {
+    var existing: opt[int] = lookup(c, k);
+    when(existing) {
+        on(idx) { return idx; }
+        * { }
+    };
+    if (c.live_count >= c.max_entries) {
+        evict_oldest(c);
+    };
+    var[mut] ax: int = 0;
+    var[mut] ay: int = 0;
+    var ik: int = img.kind;
+    var iw: int = img.w;
+    var ih: int = img.h;
+    if (ik != IMG_NONE and iw > 0 and ih > 0) {
+        var rect: AtlasRect = pack_image([mut, bor]c.packer, ik, iw, ih, [bor]img.bytes);
+        if (rect.evicted) {
+            // Atlas plane wrapped; invalidate stale entries for that plane and re-pack cleanly.
+            var n: int = .len(c.entries);
+            var[mut] i: int = 0;
+            while (i < n) {
+                if (c.entries[i].alive and c.entries[i].kind == ik) {
+                    c.entries[i].alive = false;
+                    c.entries[i].bytes = {};
+                    c.live_count = c.live_count - 1;
+                };
+                i = i + 1;
+            };
+            c.generation = c.generation + 1;
+        };
+        ax = rect.x;
+        ay = rect.y;
+    };
+    c.clock = c.clock + 1;
+    var key_copy: GlyphKey = {
+        face_id = k.face_id,
+        glyph_id = k.glyph_id,
+        style = k.style,
+        px_size = k.px_size,
+        width_cells = k.width_cells,
+        subpixel_x = k.subpixel_x,
+    };
+    var entry: CachedGlyph = {
+        key = key_copy,
+        kind = img.kind,
+        w = img.w,
+        h = img.h,
+        atlas_x = ax,
+        atlas_y = ay,
+        last_use = c.clock,
+        alive = true,
+        bytes = copy_bytes([bor]img.bytes),
+    };
+    var idx: int = .len(c.entries);
+    c.entries.push(entry);
+    var b: int = key_hash(k);
+    c.buckets[b].push(idx);
+    c.live_count = c.live_count + 1;
+    return idx;
+};

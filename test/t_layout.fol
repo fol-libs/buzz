@@ -1,0 +1,27 @@
+// Pure-FOL unit tests for buzz::layout (TextBuffer wrapping, alignment, hit-test, selection rects).
+
+pro[] run_layout(): int = {
+    var[mut] bad: int = 0;
+
+    var[mut] buf: layout::TextBuffer = layout::new_buffer(14.0, 20.0);
+    layout::set_size([mut, bor]buf, 80.0, 200.0);
+    layout::set_wrap([mut, bor]buf, layout::WRAP_WORD);
+    layout::set_text([mut, bor]buf, "hello world buzz", layout::default_attrs());
+
+    var lines: vec[layout::LayoutLine] = layout::layout_monospace([bor]buf, 10.0);
+    bad = bad + expect_ok("layout", "word wrap produces 3 lines", .len(lines) == 3);
+    bad = bad + expect_ok("layout", "line 0 width <= 80", lines[0].width <= 80.0);
+
+    layout::set_align([mut, bor]buf, layout::ALIGN_CENTER);
+    var clines: vec[layout::LayoutLine] = layout::layout_monospace([bor]buf, 10.0);
+    bad = bad + expect_ok("layout", "center align line 2 x == 20", clines[2].glyphs[0].x == 20.0);
+
+    var cur: layout::Cursor = layout::hit_test([bor]lines, 20.0, 12.0, 5.0);
+    bad = bad + expect_ok("layout", "hit_test line 0 byte 1", cur.line == 0 and cur.byte_index == 1);
+
+    var sel: layout::Selection = { start_line = 0, start_byte = 2, end_line = 1, end_byte = 10 };
+    var rects: vec[layout::Rect] = layout::selection_rects([bor]lines, 20.0, [bor]sel);
+    bad = bad + expect_ok("layout", "selection rects == 2", .len(rects) == 2 and rects[0].w > 0.0 and rects[1].w > 0.0);
+
+    return bad;
+};

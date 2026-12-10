@@ -1,0 +1,100 @@
+// Core state types for FontSystem, FaceMeta (SoA metadata), and ResolverCaches.
+
+con[exp] STYLE_REGULAR: int = 0;
+con[exp] STYLE_BOLD: int = 1;
+con[exp] STYLE_ITALIC: int = 2;
+con[exp] STYLE_BOLD_ITALIC: int = 3;
+
+typ[exp] FaceId: rec = {
+    idx: int,
+    gen: int,
+};
+
+typ[exp] FaceStyle: rec = {
+    weight: int,
+    italic: bol,
+};
+
+typ[exp] FaceMeta: rec = {
+    id: int,
+    path: str,
+    face_index: int,
+    family: str,
+    style_name: str,
+    postscript_name: str,
+    weight: int,
+    italic: bol,
+    is_primary: bol,
+    is_color: bol,
+    is_scalable: bol,
+    is_monospace: bol,
+    calib_kind: int,
+    calib: metrics::FaceCalibration,
+};
+
+typ[exp] FaceTable: rec = {
+    metas: vec[FaceMeta],
+    generation: int,
+};
+
+typ[exp] ResolverCaches: rec = {
+    primary_ids: vec[int],
+    emoji_face_id: int,
+    emoji_probed: bol,
+    nerd_face_id: int,
+    nerd_probed: bol,
+    mono_sym_ids: vec[int],
+    mono_sym_probed: bol,
+    script_cache: vec[int],
+    missing_cps: vec[int],
+};
+
+typ[exp] FontSystem()(lin, fin): rec = {
+    ft_lib: ft::FtLibrary,
+    fc_cfg: fc::FcConfig,
+    primary_spec: spec::FontSpec,
+    pt_size: flt,
+    dpi: flt,
+    primary_px: int,
+    modify: metrics::ModifyFont,
+    primary_metrics: metrics::FontMetrics,
+    cell: metrics::CellMetrics,
+    sym_map: vec[spec::SymbolMapEntry],
+    narrow_map: vec[spec::NarrowSymbolEntry],
+    table: FaceTable,
+    ft_faces: vec[ft::FtFace],
+    hb_blobs: vec[hb::HbBlob],
+    hb_faces: vec[hb::HbFace],
+    hb_fonts: vec[hb::HbFont],
+    caches: ResolverCaches,
+};
+
+pro[exp] (FontSystem)finalize(): non = {
+    return;
+};
+
+fun[exp] new_table(): FaceTable = {
+    return { metas = {}, generation = 1 };
+};
+
+fun[exp] new_caches(): ResolverCaches = {
+    var[mut] sc: vec[int] = {};
+    var total_sc: int = unicode::SCRIPT_COUNT * 4;
+    sc.reserve(total_sc);
+    var[mut] i: int = 0;
+    while (i < total_sc) {
+        sc.push(0 - 1);
+        i = i + 1;
+    };
+    return {
+        primary_ids = { 0 - 1, 0 - 1, 0 - 1, 0 - 1 },
+        emoji_face_id = 0 - 1,
+        emoji_probed = false,
+        nerd_face_id = 0 - 1,
+        nerd_probed = false,
+        mono_sym_ids = {},
+        mono_sym_probed = false,
+        script_cache = sc,
+        missing_cps = {},
+    };
+};

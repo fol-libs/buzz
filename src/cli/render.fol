@@ -1,0 +1,196 @@
+// CLI shaping and rendering subcommands: shape, render.
+
+fun[] face_family_at(t[bor]: fontdb::FaceTable, fid: int): str = {
+    if (fid >= 0 and fid < .len(t.metas)) {
+        return [cln]t.metas[fid].family;
+    };
+    return "<sprite>";
+};
+
+pro[exp] cmd_shape(opts[bor]: CliOpts): int = {
+    var[mut] sys: fontdb::FontSystem = fontdb::init([cln]opts.font_spec, opts.pt_size, opts.dpi) || on(err) {
+        println("error: " + err);
+        return 1;
+    };
+    apply_maps([mut, bor]sys, opts);
+    var[mut] sh: shape::Shaper = shape::new_shaper();
+    if (.len(opts.features) > 0) {
+        var feats: vec[spec::FeatureTag] = spec::parse_features([cln]opts.features);
+        shape::set_features([mut, bor]sh, feats);
+    };
+    if (.len(opts.axes) > 0) {
+        var axes: vec[spec::VarAxis] = spec::parse_axes([cln]opts.axes);
+        shape::set_axes([mut, bor]sh, axes);
+    };
+    var runs: vec[shape::ShapedRun] = shape::shape_line([mut, bor]sh, [mut, bor]sys, [cln]opts.text, 0, opts.force_ltr);
+    var nr: int = .len(runs);
+    println("runs: " + .int_to_str(nr));
+    var[mut] ri: int = 0;
+    while (ri < nr) {
+        var[mut] dir_s: str = "LTR";
+        if (runs[ri].is_rtl) { dir_s = "RTL"; };
+        var fam: str = face_family_at([bor]sys.table, runs[ri].face_id);
+        println(
+            "run["
+            + .int_to_str(ri)
+            + "] "
+            + dir_s
+            + " script="
+            + unicode::script_tag(runs[ri].script)
+            + " face="
+            + fam
+            + " glyphs="
+            + .int_to_str(.len(runs[ri].glyphs)),
+        );
+        var ng: int = .len(runs[ri].glyphs);
+        var[mut] gi: int = 0;
+        while (gi < ng) {
+            println(
+                "  gid="
+                + .int_to_str(runs[ri].glyphs[gi].glyph_id)
+                + " cluster="
+                + .int_to_str(runs[ri].glyphs[gi].cluster)
+                + " adv="
+                + .int_to_str(runs[ri].glyphs[gi].px_advance)
+                + "px off=("
+                + .int_to_str(runs[ri].glyphs[gi].px_x_offset)
+                + ","
+                + .int_to_str(runs[ri].glyphs[gi].px_y_offset)
+                + ")",
+            );
+            gi = gi + 1;
+        };
+        ri = ri + 1;
+    };
+    shape::close([mov]sh);
+    fontdb::close([mov]sys);
+    return 0;
+};
+
+pro[exp] cmd_render(opts[bor]: CliOpts): int = {
+    var[mut] sys: fontdb::FontSystem = fontdb::init([cln]opts.font_spec, opts.pt_size, opts.dpi) || on(err) {
+        println("error: " + err);
+        return 1;
+    };
+    apply_maps([mut, bor]sys, opts);
+    var[mut] rcfg: raster::RasterConfig = raster::default_config();
+    rcfg.lcd_mode = opts.lcd_mode;
+
+    var cps: vec[int] = unicode::decode_utf8([cln]opts.text);
+    var n: int = .len(cps);
+    var cw: int = sys.cell.cell_w;
+    var ch: int = sys.cell.cell_h;
+    var[mut] total_cells: int = 0;
+    var[mut] cell_spans: vec[int] = {};
+    var[mut] i: int = 0;
+    while (i < n) {
+        var sp: int = .max(1, unicode::char_width(cps[i]));
+        cell_spans.push(sp);
+        total_cells = total_cells + sp;
+        i = i + 1;
+    };
+
+    var img_w: int = .max(1, total_cells * cw);
+    var img_h: int = .max(1, ch);
+    var[mut] rgba: vec[u8] = {};
+    rgba.reserve(img_w * img_h * 4);
+    var[mut] p: int = 0;
+    while (p < img_w * img_h) {
+        rgba.push(24);
+        rgba.push(24);
+        rgba.push(32);
+        rgba.push(255);
+        p = p + 1;
+    };
+
+    var[mut] cur_x: int = 0;
+    i = 0;
+    while (i < n) {
+        var cp: int = cps[i];
+        var sp: int = cell_spans[i];
+        var cat: int = unicode::classify_category(cp);
+        var pref_col: bol = cat == unicode::CAT_EMOJI;
+        var res: fontdb::ResolvedGlyph = fontdb::resolve_glyph([mut, bor]sys, cp, 0, pref_col, false);
+        var rr: raster::RasterResult = raster::rasterize_cell_cp(
+            [mut, bor]sys, [bor]rcfg, res.face_id, res.glyph_id, cp, sp,
+            res.synthetic_bold, res.synthetic_italic, res.is_sprite,
+        );
+        println(
+            fmt_cp(cp)
+            + " box="
+            + .int_to_str(rr.image.w)
+            + "x"
+            + .int_to_str(rr.image.h)
+            + " ink="
+            + .int_to_str(rr.ink_w)
+            + "x"
+            + .int_to_str(rr.ink_h)
+            + " dst=("
+            + .int_to_str(rr.dst_x)
+            + ","
+            + .int_to_str(rr.dst_y)
+            + ") clipped="
+            + .int_to_str(rr.clipped_pixels)
+            + " px="
+            + .int_to_str(rr.used_px),
+        );
+
+        var[mut] y: int = 0;
+        while (y < rr.image.h) {
+            var[mut] line: str = "|";
+            var[mut] x: int = 0;
+            while (x < rr.image.w) {
+                var[mut] alpha: int = 0;
+                var[mut] cr: int = 235;
+                var[mut] cg: int = 235;
+                var[mut] cb: int = 245;
+                if (rr.image.kind == cache::IMG_MONO8) {
+                    alpha = .widen(rr.image.bytes[y * rr.image.w + x]);
+                } else if (rr.image.kind == cache::IMG_COLOR_RGBA) {
+                    var sbase: int = (y * rr.image.w + x) * 4;
+                    cr = .widen(rr.image.bytes[sbase]);
+                    cg = .widen(rr.image.bytes[sbase + 1]);
+                    cb = .widen(rr.image.bytes[sbase + 2]);
+                    alpha = .widen(rr.image.bytes[sbase + 3]);
+                } else if (rr.image.kind == cache::IMG_LCD_RGB) {
+                    var sbase: int = (y * rr.image.w + x) * 3;
+                    var lr: int = .widen(rr.image.bytes[sbase]);
+                    var lg: int = .widen(rr.image.bytes[sbase + 1]);
+                    var lb: int = .widen(rr.image.bytes[sbase + 2]);
+                    alpha = (lr + lg + lb) / 3;
+                };
+                line = line + shade_char(alpha);
+                if (cur_x + x < img_w and y < img_h and alpha > 0) {
+                    var dbase: int = (y * img_w + cur_x + x) * 4;
+                    var br: int = .widen(rgba[dbase]);
+                    var bg: int = .widen(rgba[dbase + 1]);
+                    var bb: int = .widen(rgba[dbase + 2]);
+                    var inv: int = 255 - alpha;
+                    rgba[dbase] = to_u8((cr * alpha + br * inv) / 255);
+                    rgba[dbase + 1] = to_u8((cg * alpha + bg * inv) / 255);
+                    rgba[dbase + 2] = to_u8((cb * alpha + bb * inv) / 255);
+                    rgba[dbase + 3] = 255;
+                };
+                x = x + 1;
+            };
+            if (n <= 4) { println(line + "|"); };
+            y = y + 1;
+        };
+        cur_x = cur_x + rr.image.w;
+        i = i + 1;
+    };
+
+    if (.len(opts.png_path) > 0) {
+        var wrote: bol = write_png_file([cln]opts.png_path, img_w, img_h, [bor]rgba);
+        if (wrote) {
+            println("wrote PNG: " + opts.png_path + " (" + .int_to_str(img_w) + "x" + .int_to_str(img_h) + ")");
+        } else {
+            println("error: failed to write PNG: " + opts.png_path);
+            fontdb::close([mov]sys);
+            return 1;
+        };
+    };
+
+    fontdb::close([mov]sys);
+    return 0;
+};

@@ -1,0 +1,56 @@
+// Symbol and icon category classifier for fallback resolution and cell constraints.
+
+con[exp] CAT_TEXT: int = 0;
+con[exp] CAT_NERD_PUA: int = 1;
+con[exp] CAT_EMOJI: int = 2;
+con[exp] CAT_DINGBAT: int = 3;
+con[exp] CAT_MATH_ARROW: int = 4;
+con[exp] CAT_GEOMETRIC: int = 5;
+con[exp] CAT_SPRITE: int = 6;
+con[exp] CAT_CJK: int = 7;
+
+fun[exp] is_sprite_cp(cp: int): bol = {
+    if (cp >= 9472 and cp <= 9631) { return true; };
+    if (cp >= 10240 and cp <= 10495) { return true; };
+    if (cp >= 57520 and cp <= 57559) { return true; };
+    if (cp >= 60928 and cp <= 60939) { return true; };
+    if (cp >= 118016 and cp <= 118447) { return true; };
+    if (cp >= 129792 and cp <= 130031) { return true; };
+    return false;
+};
+
+fun[exp] is_nerd_pua(cp: int): bol = {
+    if (is_sprite_cp(cp)) { return false; };
+    if (cp >= 57344 and cp <= 63743) { return true; };
+    if (cp >= 983040 and cp <= 1048573) { return true; };
+    if (cp >= 9211 and cp <= 9214) { return true; };
+    if (cp == 11096) { return true; };
+    return false;
+};
+
+fun[exp] classify_category(cp: int): int = {
+    if (is_sprite_cp(cp)) { return CAT_SPRITE; };
+    if (is_nerd_pua(cp)) { return CAT_NERD_PUA; };
+    if (is_emoji_presentation(cp)) { return CAT_EMOJI; };
+    var sc: int = detect_script(cp);
+    if (is_cjk_script(sc) or (cp >= 65281 and cp <= 65376)) { return CAT_CJK; };
+    if (cp >= 9728 and cp <= 10175) { return CAT_DINGBAT; };
+    if (cp >= 9632 and cp <= 9727) { return CAT_GEOMETRIC; };
+    if (cp >= 8592 and cp <= 9215) { return CAT_MATH_ARROW; };
+    if (cp >= 10176 and cp <= 11263) { return CAT_MATH_ARROW; };
+    if (is_extended_pictographic(cp)) { return CAT_EMOJI; };
+    return CAT_TEXT;
+};
+
+fun[exp] category_name(cat: int): str = {
+    when(cat) {
+        is(CAT_NERD_PUA) { return "nerd_pua"; }
+        is(CAT_EMOJI) { return "emoji"; }
+        is(CAT_DINGBAT) { return "dingbat"; }
+        is(CAT_MATH_ARROW) { return "math_arrow"; }
+        is(CAT_GEOMETRIC) { return "geometric"; }
+        is(CAT_SPRITE) { return "sprite"; }
+        is(CAT_CJK) { return "cjk"; }
+        * { return "text"; }
+    };
+};

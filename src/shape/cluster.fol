@@ -1,0 +1,54 @@
+// Grapheme cluster analysis with VS15/VS16/ZWJ emoji presentation and cell width calculation.
+
+typ[exp] ClusterInfo: rec = {
+    start: int,
+    end: int,
+    cell_width: int,
+    prefer_color: bol,
+    force_mono: bol,
+    is_sprite: bol,
+    is_pua: bol,
+};
+
+fun[exp] analyze_clusters(cps[bor]: vec[int]): vec[ClusterInfo] = {
+    var[mut] out: vec[ClusterInfo] = {};
+    var spans: vec[unicode::ClusterSpan] = unicode::segment_clusters(cps);
+    var n: int = .len(spans);
+    out.reserve(n);
+    var[mut] i: int = 0;
+    while (i < n) {
+        var s: int = spans[i].start;
+        var e: int = spans[i].end_ex;
+        var base: int = cps[s];
+        var cat: int = unicode::classify_category(base);
+        var[mut] sub: vec[int] = {};
+        var[mut] si: int = s;
+        while (si < e) {
+            sub.push(cps[si]);
+            si = si + 1;
+        };
+        var w: int = unicode::cluster_width([bor]sub, true);
+
+        var[mut] pref_col: bol = cat == unicode::CAT_EMOJI;
+        var[mut] force_m: bol = false;
+        var[mut] j: int = s + 1;
+        while (j < e) {
+            if (cps[j] == 65039) { pref_col = true; force_m = false; }
+            else if (cps[j] == 65038) { force_m = true; pref_col = false; }
+            else if (cps[j] == 8205) { pref_col = true; };
+            j = j + 1;
+        };
+
+        out.push({
+            start = s,
+            end = e,
+            cell_width = w,
+            prefer_color = pref_col,
+            force_mono = force_m,
+            is_sprite = cat == unicode::CAT_SPRITE,
+            is_pua = cat == unicode::CAT_NERD_PUA,
+        });
+        i = i + 1;
+    };
+    return out;
+};

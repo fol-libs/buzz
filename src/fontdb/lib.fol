@@ -1,0 +1,193 @@
+// FontSystem lifecycle, stem darkening, DPI/pt sizing, primary style loading, and fallback resolution.
+
+use std: pkg = {"std"};
+use ft: pkg = {"ft"};
+use fc: pkg = {"fc"};
+use hb: pkg = {"hb"};
+use unicode: loc = {"../unicode"};
+use spec: loc = {"../spec"};
+use metrics: loc = {"../metrics"};
+
+pro[exp] enable_stem_darkening(ft_lib[bor]: ft::FtLibrary): non = {
+    var flag_off: vec[u8] = { 0 };
+    var[mut] params: vec[u8] = {};
+    var vals: vec[int] = { 500, 350, 1000, 350, 1667, 250, 2333, 0 };
+    var[mut] i: int = 0;
+    while (i < .len(vals)) {
+        var v: int = vals[i];
+        params.push(.narrow(.bit_and(v, 255)) || 0);
+        params.push(.narrow(.bit_and(.ushr(v, 8), 255)) || 0);
+        params.push(.narrow(.bit_and(.ushr(v, 16), 255)) || 0);
+        params.push(.narrow(.bit_and(.ushr(v, 24), 255)) || 0);
+        i = i + 1;
+    };
+    var drivers: vec[str] = { "cff", "type1", "t1cid", "autofitter" };
+    var prop_no_sd: str = "no-stem-darkening";
+    var prop_params: str = "darkening-parameters";
+    i = 0;
+    while (i < .len(drivers)) {
+        var drv: str = [cln]drivers[i];
+        var _a: i32 = ft::FT_Property_Set(ft_lib, [bor]drv, [bor]prop_no_sd, [bor]flag_off);
+        var _b: i32 = ft::FT_Property_Set(ft_lib, [bor]drv, [bor]prop_params, [bor]params);
+        i = i + 1;
+    };
+    return;
+};
+
+pro[exp] init(family_spec: str, pt_size: flt, dpi: flt): FontSystem / str = {
+    var ft_lib: ft::FtLibrary = ft::FT_Init_FreeType() || on(_e) {
+        report "FT_Init_FreeType failed";
+    };
+    enable_stem_darkening([bor]ft_lib);
+
+    var fc_opt: opt[fc::FcConfig] = fc::FcInitLoadConfigAndFonts();
+    when(fc_opt) {
+        on(fc_cfg) {
+            var pspec: spec::FontSpec = spec::parse_font_spec([cln]family_spec);
+            var px: int = metrics::pt_to_px(pt_size, dpi);
+            var mod: metrics::ModifyFont = metrics::default_modify();
+            var m_reg: FontMatch = match_font_spec([bor]fc_cfg, [bor]pspec);
+            if (not m_reg.ok) {
+                fc::FcConfigDestroy([bor]fc_cfg);
+                var _d: i32 = ft::FT_Done_FreeType([bor]ft_lib);
+                report "no matching font found for: " + family_spec;
+            };
+
+            var dummy_fm: metrics::FontMetrics = {
+                px_size = px,
+                units_per_em = 1000,
+                ascender = .max(1, (px * 8) / 10),
+                descender = 0 - .max(1, (px * 2) / 10),
+                line_height = .max(1, px),
+                advance = .max(1, (px * 6) / 10),
+                cap_height = .max(1, (px * 7) / 10),
+                x_height = .max(1, px / 2),
+                underline_pos = 0 - 1,
+                underline_thickness = 1,
+                strikeout_pos = .max(1, px / 3),
+                strikeout_thickness = 1,
+            };
+            var dummy_cm: metrics::CellMetrics = metrics::compute_cell_metrics([bor]dummy_fm, [bor]mod);
+
+            var[mut] sys: FontSystem = {
+                ft_lib = [mov]ft_lib,
+                fc_cfg = [mov]fc_cfg,
+                primary_spec = pspec,
+                pt_size = pt_size,
+                dpi = dpi,
+                primary_px = px,
+                modify = mod,
+                primary_metrics = dummy_fm,
+                cell = dummy_cm,
+                sym_map = {},
+                narrow_map = {},
+                table = new_table(),
+                ft_faces = {},
+                hb_blobs = {},
+                hb_faces = {},
+                hb_fonts = {},
+                caches = new_caches(),
+            };
+
+            var reg_id: int = open_face([mut, bor]sys, [bor]m_reg, true, metrics::CALIB_PRIMARY);
+            if (reg_id < 0) {
+                close([mov]sys);
+                report "FT_New_Face failed for: " + m_reg.path;
+            };
+
+            var reg_scalable: bol = sys.table.metas[reg_id].is_scalable;
+            var fm: metrics::FontMetrics = measure_face_at([mut, bor]sys.ft_faces, reg_id, px, reg_scalable);
+            var mod_copy: metrics::ModifyFont = sys.modify;
+            var cm: metrics::CellMetrics = metrics::compute_cell_metrics([bor]fm, [bor]mod_copy);
+            sys.primary_metrics = fm;
+            sys.cell = cm;
+            sys.table.metas[reg_id].calib = metrics::identity(px, [bor]cm);
+            sys.caches.primary_ids[0] = reg_id;
+
+            // Load Bold, Italic, and Bold-Italic styled variants of the primary family.
+            var styles_w: vec[int] = { 700, 400, 700 };
+            var styles_s: vec[int] = { 0, 1, 1 };
+            var[mut] si: int = 0;
+            while (si < 3) {
+                var[mut] sp_var: spec::FontSpec = spec::default_spec([cln]m_reg.family);
+                sp_var.weight = styles_w[si];
+                sp_var.slant = styles_s[si];
+                var mv: FontMatch = match_font_spec([bor]sys.fc_cfg, [bor]sp_var);
+                if (mv.ok and mv.family == m_reg.family) {
+                    var vid: int = open_face([mut, bor]sys, [bor]mv, true, metrics::CALIB_PRIMARY);
+                    if (vid >= 0) { sys.caches.primary_ids[si + 1] = vid; }
+                    else { sys.caches.primary_ids[si + 1] = reg_id; };
+                } else {
+                    sys.caches.primary_ids[si + 1] = reg_id;
+                };
+                si = si + 1;
+            };
+
+            return [mov]sys;
+        }
+        * {
+            var _d: i32 = ft::FT_Done_FreeType([bor]ft_lib);
+            report "FcInitLoadConfigAndFonts failed";
+        }
+    };
+};
+
+pro[exp] set_size(sys[mut, bor]: FontSystem, pt_size: flt, dpi: flt): non = {
+    sys.pt_size = pt_size;
+    sys.dpi = dpi;
+    var px: int = metrics::pt_to_px(pt_size, dpi);
+    sys.primary_px = px;
+    var reg_id: int = sys.caches.primary_ids[0];
+    if (reg_id >= 0) {
+        var sc: bol = sys.table.metas[reg_id].is_scalable;
+        var fm: metrics::FontMetrics = measure_face_at([mut, bor]sys.ft_faces, reg_id, px, sc);
+        sys.primary_metrics = fm;
+        var mod_copy: metrics::ModifyFont = sys.modify;
+        sys.cell = metrics::compute_cell_metrics([bor]fm, [bor]mod_copy);
+        recalibrate_all(sys);
+    };
+    return;
+};
+
+pro[exp] add_symbol_map(sys[mut, bor]: FontSystem, line: str): bol = {
+    var parsed: opt[spec::SymbolMapEntry] = spec::parse_symbol_map_line(line);
+    when(parsed) {
+        on(e) {
+            sys.sym_map.push(e);
+            sys.caches.missing_cps = {};
+            return true;
+        }
+        * { return false; }
+    };
+};
+
+pro[exp] add_narrow_symbol(sys[mut, bor]: FontSystem, line: str): bol = {
+    var parsed: opt[spec::NarrowSymbolEntry] = spec::parse_narrow_symbol_line(line);
+    when(parsed) {
+        on(e) {
+            sys.narrow_map.push(e);
+            return true;
+        }
+        * { return false; }
+    };
+};
+
+pro[exp] resolve_glyph(sys[mut, bor]: FontSystem, cp: int, style_bits: int, prefer_color: bol, force_mono: bol): ResolvedGlyph = {
+    return resolve_cp(sys, cp, style_bits, prefer_color, force_mono);
+};
+
+pro[exp] list_fonts(sys[bor]: FontSystem): vec[InstalledFont] = {
+    return list_installed_fonts([bor]sys.fc_cfg);
+};
+
+pro[exp] close(sys: FontSystem): non = {
+    var[mut] s: FontSystem = [mov]sys;
+    destroy_hb_fonts([mut, bor]s.hb_fonts);
+    destroy_hb_faces([mut, bor]s.hb_faces);
+    destroy_hb_blobs([mut, bor]s.hb_blobs);
+    destroy_ft_faces([mut, bor]s.ft_faces);
+    fc::FcConfigDestroy([bor]s.fc_cfg);
+    var _d: i32 = ft::FT_Done_FreeType([bor]s.ft_lib);
+    [fin]s;
+    return;
+};

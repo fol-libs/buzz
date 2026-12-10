@@ -1,0 +1,182 @@
+// UAX #14 word/glyph wrapping and alignment engine for TextBuffer.
+
+use unicode: loc = {"../unicode"};
+
+fun[] span_color(buf[bor]: TextBuffer, span_idx: int): int = {
+    if (span_idx >= 0 and span_idx < .len(buf.spans)) {
+        return buf.spans[span_idx].attrs.color_rgba;
+    };
+    return 4294967295;
+};
+
+fun[] align_offset(align: int, max_w: flt, line_w: flt): flt = {
+    if (max_w <= 0.0 or line_w >= max_w) { return 0.0; };
+    if (align == ALIGN_CENTER) { return (max_w - line_w) * 0.5; };
+    if (align == ALIGN_RIGHT) { return max_w - line_w; };
+    return 0.0;
+};
+
+fun[] build_line(
+    buf[bor]: TextBuffer,
+    items[bor]: vec[ShapedInputGlyph],
+    start: int,
+    end_ex: int,
+    line_idx: int,
+): LayoutLine = {
+    var lh: flt = buf.metrics.line_height;
+    var y: flt = .int_to_flt(line_idx) * lh;
+    var[mut] total_w: flt = 0.0;
+    var[mut] i: int = start;
+    while (i < end_ex) {
+        if (items[i].cp != 10 and items[i].cp != 13) {
+            total_w = total_w + items[i].x_advance;
+        };
+        i = i + 1;
+    };
+    var x_off: flt = align_offset(buf.align, buf.max_w, total_w);
+    var[mut] glyphs: vec[LayoutGlyph] = {};
+    var[mut] cur_x: flt = x_off;
+    var[mut] b_start: int = 0;
+    var[mut] b_end: int = 0;
+    if (start < end_ex) {
+        b_start = items[start].byte_start;
+        b_end = items[end_ex - 1].byte_end;
+    };
+    i = start;
+    while (i < end_ex) {
+        var g: ShapedInputGlyph = items[i];
+        if (g.cp != 10 and g.cp != 13) {
+            glyphs.push({
+                glyph_id = g.glyph_id,
+                face_id = g.face_id,
+                cp = g.cp,
+                byte_start = g.byte_start,
+                byte_end = g.byte_end,
+                span_idx = g.span_idx,
+                x = cur_x,
+                y = y,
+                w = g.x_advance,
+                h = lh,
+                x_offset = g.x_offset,
+                y_offset = g.y_offset,
+                color_rgba = span_color(buf, g.span_idx),
+            });
+            cur_x = cur_x + g.x_advance;
+        };
+        i = i + 1;
+    };
+    return {
+        line_index = line_idx,
+        byte_start = b_start,
+        byte_end = b_end,
+        y = y,
+        width = total_w,
+        glyphs = glyphs,
+    };
+};
+
+fun[exp] layout_shaped(buf[bor]: TextBuffer, items[bor]: vec[ShapedInputGlyph]): vec[LayoutLine] = {
+    var n: int = .len(items);
+    var[mut] lines: vec[LayoutLine] = {};
+    if (n == 0) {
+        lines.push({
+            line_index = 0,
+            byte_start = 0,
+            byte_end = 0,
+            y = 0.0,
+            width = 0.0,
+            glyphs = {},
+        });
+        return lines;
+    };
+    var max_w: flt = buf.max_w;
+    var wrap: int = buf.wrap;
+    var[mut] line_start: int = 0;
+    var[mut] cur_w: flt = 0.0;
+    var[mut] last_break_end: int = 0 - 1;
+    var[mut] i: int = 0;
+    while (i < n) {
+        var g: ShapedInputGlyph = items[i];
+        var is_nl: bol = g.cp == 10;
+        if (is_nl) {
+            lines.push(build_line(buf, items, line_start, i, .len(lines)));
+            line_start = i + 1;
+            cur_w = 0.0;
+            last_break_end = 0 - 1;
+            i = i + 1;
+        } else {
+            var[mut] gw: flt = g.x_advance;
+            if (g.cp == 13) { gw = 0.0; };
+            var exceeds: bol = wrap != WRAP_NONE and max_w > 0.0 and cur_w + gw > max_w and i > line_start;
+            if (exceeds) {
+                var[mut] cut: int = i;
+                if (wrap == WRAP_WORD and last_break_end > line_start) {
+                    cut = last_break_end;
+                };
+                lines.push(build_line(buf, items, line_start, cut, .len(lines)));
+                line_start = cut;
+                cur_w = 0.0;
+                last_break_end = 0 - 1;
+                i = cut;
+            } else {
+                cur_w = cur_w + gw;
+                if (g.break_kind == unicode::BREAK_ALLOWED) {
+                    last_break_end = i + 1;
+                };
+                i = i + 1;
+            };
+        };
+    };
+    if (line_start < n) {
+        lines.push(build_line(buf, items, line_start, n, .len(lines)));
+    };
+    return lines;
+};
+
+// Pure-FOL layout using cell advance width (headless / monospace UI overlays).
+fun[exp] layout_monospace(buf[bor]: TextBuffer, cell_adv: flt): vec[LayoutLine] = {
+    var[mut] cps: vec[int] = {};
+    var[mut] bstarts: vec[int] = {};
+    var[mut] bends: vec[int] = {};
+    var[mut] spans_of: vec[int] = {};
+    var[mut] byte_cursor: int = 0;
+    var ns: int = .len(buf.spans);
+    var[mut] si: int = 0;
+    while (si < ns) {
+        var raw: vec[u8] = .str_bytes([cln]buf.spans[si].text);
+        var rn: int = .len(raw);
+        var[mut] pos: int = 0;
+        while (pos < rn) {
+            var st: unicode::Utf8Step = unicode::decode_utf8_at([bor]raw, pos);
+            cps.push(st.cp);
+            bstarts.push(byte_cursor + pos);
+            bends.push(byte_cursor + st.next_pos);
+            spans_of.push(si);
+            pos = st.next_pos;
+        };
+        byte_cursor = byte_cursor + rn;
+        si = si + 1;
+    };
+    var breaks: vec[int] = unicode::break_opportunities([bor]cps);
+    var total: int = .len(cps);
+    var[mut] items: vec[ShapedInputGlyph] = {};
+    items.reserve(total);
+    var[mut] i: int = 0;
+    while (i < total) {
+        var cw: int = unicode::char_width(cps[i]);
+        items.push({
+            glyph_id = cps[i],
+            face_id = 0,
+            cp = cps[i],
+            byte_start = bstarts[i],
+            byte_end = bends[i],
+            span_idx = spans_of[i],
+            x_advance = .int_to_flt(cw) * cell_adv,
+            x_offset = 0.0,
+            y_offset = 0.0,
+            break_kind = breaks[i],
+        });
+        i = i + 1;
+    };
+    return layout_shaped(buf, [bor]items);
+};

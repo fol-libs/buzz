@@ -1,0 +1,81 @@
+// Legacy computing sextants/mosaics (U+1FB00..1FBEF) and Octants (U+1CD00..1CEAF).
+
+fun[] sextant_mask(cp: int): int = {
+    var idx: int = cp - 129792;
+    // Standard 2x3 sextants skip empty (0), left-half (21), right-half (42), full (63).
+    var[mut] m: int = idx + 1;
+    if (m >= 21) { m = m + 1; };
+    if (m >= 42) { m = m + 1; };
+    return m;
+};
+
+pro[exp] rasterize_legacy(buf[mut, bor]: vec[u8], cp: int, w: int, h: int): non = {
+    if (cp >= 129792 and cp <= 129851) {
+        var m: int = sextant_mask(cp);
+        var x0: int = 0;
+        var x1: int = w / 2;
+        var x2: int = w;
+        var y0: int = 0;
+        var y1: int = h / 3;
+        var y2: int = (h * 2) / 3;
+        var y3: int = h;
+        if (.bit_and(m, 1) != 0) { fill_rect(buf, w, h, x0, y0, x1, y1, 255); };
+        if (.bit_and(m, 2) != 0) { fill_rect(buf, w, h, x1, y0, x2, y1, 255); };
+        if (.bit_and(m, 4) != 0) { fill_rect(buf, w, h, x0, y1, x1, y2, 255); };
+        if (.bit_and(m, 8) != 0) { fill_rect(buf, w, h, x1, y1, x2, y2, 255); };
+        if (.bit_and(m, 16) != 0) { fill_rect(buf, w, h, x0, y2, x1, y3, 255); };
+        if (.bit_and(m, 32) != 0) { fill_rect(buf, w, h, x1, y2, x2, y3, 255); };
+        return;
+    };
+    // Eighth strips U+1FB70..1FB8B.
+    if (cp >= 129904 and cp <= 129909) {
+        var col: int = cp - 129904 + 1;
+        fill_rect(buf, w, h, (col * w) / 8, 0, ((col + 1) * w) / 8, h, 255);
+        return;
+    };
+    if (cp >= 129910 and cp <= 129915) {
+        var row: int = cp - 129910 + 1;
+        fill_rect(buf, w, h, 0, (row * h) / 8, w, ((row + 1) * h) / 8, 255);
+        return;
+    };
+    // Checkerboard U+1FB95/1FB96.
+    if (cp == 129941 or cp == 129942) {
+        var[mut] invert: int = 0;
+        if (cp == 129942) { invert = 1; };
+        var[mut] r: int = 0;
+        while (r < 4) {
+            var[mut] c: int = 0;
+            while (c < 4) {
+                if ((r + c + invert) % 2 == 0) {
+                    fill_rect(buf, w, h, (c * w) / 4, (r * h) / 4, ((c + 1) * w) / 4, ((r + 1) * h) / 4, 255);
+                };
+                c = c + 1;
+            };
+            r = r + 1;
+        };
+        return;
+    };
+    // Default smooth mosaic fallback: solid fill proportion.
+    fill_rect(buf, w, h, 0, 0, w, h, 180);
+    return;
+};
+
+pro[exp] rasterize_octant(buf[mut, bor]: vec[u8], cp: int, w: int, h: int): non = {
+    if (cp < 118016 or cp > 118447) { return; };
+    var idx: int = cp - 118016;
+    var mask: int = .bit_and(idx + 1, 255);
+    var x0: int = 0;
+    var x1: int = w / 2;
+    var x2: int = w;
+    var[mut] row: int = 0;
+    while (row < 4) {
+        var y0: int = (row * h) / 4;
+        var y1: int = ((row + 1) * h) / 4;
+        var bit_l: int = .shl(1, row * 2);
+        var bit_r: int = .shl(1, row * 2 + 1);
+        if (.bit_and(mask, bit_l) != 0) { fill_rect(buf, w, h, x0, y0, x1, y1, 255); };
+        if (.bit_and(mask, bit_r) != 0) { fill_rect(buf, w, h, x1, y0, x2, y1, 255); };
+        row = row + 1;
+    };
+    return;
+};

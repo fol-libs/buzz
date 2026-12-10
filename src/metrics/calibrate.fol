@@ -1,0 +1,125 @@
+// Per-face metric calibration harmonizing fallback fonts against primary cell metrics.
+
+con[exp] CALIB_PRIMARY: int = 0;
+con[exp] CALIB_TEXT: int = 1;
+con[exp] CALIB_CJK: int = 2;
+con[exp] CALIB_NERD_ICON: int = 3;
+con[exp] CALIB_SYMBOL: int = 4;
+con[exp] CALIB_EMOJI: int = 5;
+
+typ[exp] FaceCalibration: rec = {
+    kind: int,
+    calibrated_px: int,
+    baseline_shift: int,
+    optical_center_y: int,
+    scale_ratio: flt,
+    adv_ratio: flt,
+};
+
+typ[exp] FallbackProbe: rec = {
+    primary_px: int,
+    units_per_em: int,
+    ascender: int,
+    descender: int,
+    line_height: int,
+    cap_height: int,
+    rep_advance: int,
+    rep_width: int,
+    is_scalable: bol,
+    is_color: bol,
+};
+
+fun[] clamp_flt(v: flt, lo: flt, hi: flt): flt = {
+    if (v < lo) { return lo; };
+    if (v > hi) { return hi; };
+    return v;
+};
+
+fun[exp] identity(primary_px: int, cm[bor]: CellMetrics): FaceCalibration = {
+    return {
+        kind = CALIB_PRIMARY,
+        calibrated_px = .max(1, primary_px),
+        baseline_shift = 0,
+        optical_center_y = cm.optical_mid_y,
+        scale_ratio = 1.0,
+        adv_ratio = 1.0,
+    };
+};
+
+fun[exp] calibrate_face(kind: int, cm[bor]: CellMetrics, probe[bor]: FallbackProbe): FaceCalibration = {
+    var ppx: int = .max(1, probe.primary_px);
+    if (kind == CALIB_PRIMARY) {
+        return identity(ppx, cm);
+    };
+    var cw: flt = .int_to_flt(.max(1, cm.cell_w));
+    var ch: flt = .int_to_flt(.max(1, cm.cell_h));
+    var ppx_f: flt = .int_to_flt(ppx);
+    var rep_adv_f: flt = .int_to_flt(.max(1, probe.rep_advance));
+    var adv_ratio: flt = rep_adv_f / cw;
+    var[mut] scale: flt = 1.0;
+    var[mut] baseline_shift: int = 0;
+
+    if (kind == CALIB_TEXT) {
+        var[mut] fb_cap: int = .max(1, (probe.ascender * 72) / 100);
+        if (probe.cap_height > 0) { fb_cap = probe.cap_height; };
+        var cap_ratio: flt = .int_to_flt(.max(1, cm.cap_height)) / .int_to_flt(.max(1, fb_cap));
+        scale = clamp_flt(cap_ratio, 0.70, 1.15);
+        if (probe.rep_advance > 0 and rep_adv_f * scale > cw) {
+            var adv_cap: flt = cw / rep_adv_f;
+            if (adv_cap < scale) { scale = clamp_flt(adv_cap, 0.55, 1.15); };
+        };
+        var scaled_asc: int = round_flt(.int_to_flt(probe.ascender) * scale);
+        var raw_shift: int = cm.baseline - scaled_asc;
+        if (raw_shift > 2 or raw_shift < 0 - 2) {
+            baseline_shift = raw_shift / 4;
+        };
+    } else if (kind == CALIB_CJK) {
+        var target_w: flt = cw * 2.0;
+        var[mut] em_w: flt = ppx_f;
+        if (probe.rep_advance > 0) { em_w = rep_adv_f; };
+        var w_ratio: flt = target_w / em_w;
+        var[mut] h_ratio: flt = 1.0;
+        if (probe.line_height > 0) { h_ratio = ch / .int_to_flt(probe.line_height); };
+        var[mut] r: flt = w_ratio;
+        if (h_ratio < r) { r = h_ratio; };
+        scale = clamp_flt(r, 0.50, 1.10);
+    } else if (kind == CALIB_NERD_ICON) {
+        var icon_span: flt = .int_to_flt(.max(1, .max(probe.rep_advance, probe.rep_width)));
+        var w_ratio: flt = cw / icon_span;
+        var[mut] h_ratio: flt = 1.0;
+        if (probe.line_height > 0) { h_ratio = ch / .int_to_flt(probe.line_height); };
+        var[mut] r: flt = w_ratio;
+        if (h_ratio < r) { r = h_ratio; };
+        scale = clamp_flt(r, 0.35, 1.00);
+    } else if (kind == CALIB_SYMBOL) {
+        var sym_w: flt = .int_to_flt(.max(1, .max(probe.rep_width, probe.rep_advance)));
+        var w_ratio: flt = cw / sym_w;
+        var[mut] h_ratio: flt = 1.0;
+        if (probe.line_height > 0) { h_ratio = ch / .int_to_flt(probe.line_height); };
+        var[mut] r: flt = 1.0;
+        if (w_ratio < r) { r = w_ratio; };
+        if (h_ratio < r) { r = h_ratio; };
+        scale = clamp_flt(r, 0.35, 1.00);
+    } else if (kind == CALIB_EMOJI) {
+        var target_w: flt = cw * 2.0;
+        var span: flt = .int_to_flt(.max(1, .max(probe.rep_width, probe.rep_advance)));
+        var w_ratio: flt = target_w / span;
+        var h_ratio: flt = ch / span;
+        var[mut] r: flt = w_ratio;
+        if (h_ratio < r) { r = h_ratio; };
+        scale = clamp_flt(r, 0.25, 1.00);
+    };
+
+    var[mut] cal_px: int = round_flt(ppx_f * scale);
+    if (cal_px < 4) { cal_px = .min(ppx, 4); };
+    if (not probe.is_scalable) { cal_px = ppx; };
+
+    return {
+        kind = kind,
+        calibrated_px = .max(1, cal_px),
+        baseline_shift = baseline_shift,
+        optical_center_y = cm.optical_mid_y,
+        scale_ratio = scale,
+        adv_ratio = adv_ratio,
+    };
+};
