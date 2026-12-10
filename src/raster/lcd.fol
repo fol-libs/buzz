@@ -250,8 +250,13 @@ pro[] load_lcd_glyph(face[bor]: ft::FtFace, gid: int, hint_flags: int, no_bitmap
         if (bw_px <= 0) {
             return { ok = true, w = 0, h = 0, left = left, top = top, filter_pad = 0, bytes = {} };
         };
+        var gm: ft::FtGlyphMetrics = ft::FtGlyphSlot_metrics([bor]slot);
+        var unpad_w: int = (ft::FtGlyphMetrics_width([bor]gm) + 63) / 64;
+        var[mut] fpad: int = bw_px - unpad_w;
+        if (fpad < 0) { fpad = 0; };
+        if (fpad > 2) { fpad = 2; };
         var rgb: vec[u8] = extract_lcd_rgb([bor]raw, bw_px, bh, pitch, bgr);
-        return { ok = true, w = bw_px, h = bh, left = left, top = top, filter_pad = 2, bytes = rgb };
+        return { ok = true, w = bw_px, h = bh, left = left, top = top, filter_pad = fpad, bytes = rgb };
     };
     var gray: vec[u8] = extract_gray_bitmap([bor]raw, bw_rgb, bh, pitch, pmode);
     var[mut] rgb_g: vec[u8] = {};
@@ -267,8 +272,8 @@ pro[] load_lcd_glyph(face[bor]: ft::FtFace, gid: int, hint_flags: int, no_bitmap
     return { ok = true, w = bw_rgb, h = bh, left = left, top = top, filter_pad = 0, bytes = rgb_g };
 };
 
-fun[] lcd_glyph_box(raw[bor]: RawLcdBitmap, fit_mode: int): constraint::GlyphBox = {
-    if (fit_mode == constraint::FIT_NONE and raw.filter_pad > 0 and raw.w > raw.filter_pad) {
+fun[] lcd_glyph_box(raw[bor]: RawLcdBitmap): constraint::GlyphBox = {
+    if (raw.filter_pad > 0 and raw.w > raw.filter_pad) {
         return {
             w = raw.w - raw.filter_pad,
             h = raw.h,
@@ -318,14 +323,14 @@ pro[exp] rasterize_lcd_subpixel_ex(
             fontdb::apply_ft_pixel_size([bor]f, cal_px, is_scalable);
             raw = load_lcd_glyph([bor]f, req.glyph_id, hint_flags, no_bitmap, bgr);
             if (raw.ok and raw.w > 0 and raw.h > 0) {
-                var g0: constraint::GlyphBox = lcd_glyph_box([bor]raw, rule.fit);
+                var g0: constraint::GlyphBox = lcd_glyph_box([bor]raw);
                 var p0: constraint::PlacementPlan = constraint::solve_placement([bor]g0, [bor]cbox, [bor]rule);
                 if (p0.needs_scale and is_scalable and p0.scale < 0.995) {
                     var[mut] fit_px: int = .max(4, .flt_to_int(.int_to_flt(cal_px) * p0.scale));
                     fontdb::apply_ft_pixel_size([bor]f, fit_px, true);
                     var r1: RawLcdBitmap = load_lcd_glyph([bor]f, req.glyph_id, hint_flags, no_bitmap, bgr);
                     if (r1.ok and r1.w > 0 and r1.h > 0) {
-                        var g1: constraint::GlyphBox = lcd_glyph_box([bor]r1, rule.fit);
+                        var g1: constraint::GlyphBox = lcd_glyph_box([bor]r1);
                         var p1: constraint::PlacementPlan = constraint::solve_placement([bor]g1, [bor]cbox, [bor]rule);
                         if (p1.needs_scale and fit_px > 4) {
                             fit_px = fit_px - 1;
@@ -369,15 +374,15 @@ pro[exp] rasterize_lcd_subpixel_ex(
         };
     };
 
-    var gfinal: constraint::GlyphBox = lcd_glyph_box([bor]raw, rule.fit);
+    var gfinal: constraint::GlyphBox = lcd_glyph_box([bor]raw);
     var plan: constraint::PlacementPlan = constraint::solve_placement([bor]gfinal, [bor]cbox, [bor]rule);
 
     var[mut] src_w: int = raw.w;
     var[mut] src_h: int = raw.h;
     var[mut] pixels: vec[u8] = raw.bytes;
 
-    var native_unscaled: bol = rule.fit == constraint::FIT_NONE and not plan.needs_scale;
-    if (not native_unscaled and (plan.target_w < src_w or plan.target_h < src_h)) {
+    var unscaled_lcd: bol = not plan.needs_scale;
+    if (not unscaled_lcd and (plan.target_w < src_w or plan.target_h < src_h)) {
         var dw: int = .max(1, .min(tw, plan.target_w));
         var dh: int = .max(1, .min(th, plan.target_h));
         pixels = downscale_lcd_rgb([bor]pixels, src_w, src_h, dw, dh);
@@ -389,10 +394,9 @@ pro[exp] rasterize_lcd_subpixel_ex(
 
     var[mut] dx: int = plan.dst_x;
     var[mut] dy: int = plan.dst_y;
-    if (native_unscaled) {
+    if (unscaled_lcd) {
         var half_pad: int = raw.filter_pad / 2;
         dx = plan.dst_x - half_pad;
-        dy = cbox.baseline - raw.top;
         if (dy < 0) { dy = 0; };
         if (dy + src_h > th) { dy = .max(0, th - src_h); };
     } else {

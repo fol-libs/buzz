@@ -52,7 +52,7 @@ pro[exp] init(family_spec: str, pt_size: flt, dpi: flt): FontSystem / str = {
         report "FT_Init_FreeType failed";
     };
     enable_stem_darkening([bor]ft_lib);
-    var _lcd_f: i32 = ft::FT_Library_SetLcdFilter([bor]ft_lib, 1);
+    var _lcd_f: i32 = ft::FT_Library_SetLcdFilter([bor]ft_lib, 2);
 
     var fc_opt: opt[fc::FcConfig] = fc::FcInitLoadConfigAndFonts();
     when(fc_opt) {
